@@ -94,9 +94,14 @@
     "eslint-plugin-react-refresh": "^0.4.9",
     "globals": "^15.9.0",
     "react-paystack": "^6.0.0",
+    "supabase": "^2.1.4",
     "svg2img": "^1.0.0-beta.2",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.0.1",
     "vite": "^5.4.1"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true,
+    "supabase@2.1.4": true
   }
 }

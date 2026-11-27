@@ -61,3 +61,4 @@ tsconfig.tsbuildinfo
 
 # TypeScript incremental build artifact
 tsconfig.tsbuildinfo
+supabase/supabase/

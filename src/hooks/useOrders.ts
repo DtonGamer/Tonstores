@@ -2,13 +2,7 @@ import { useState, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/use-toast";
 import { CartItem } from "./useCart";
-import { v4 as uuidv4 } from 'uuid';
-import { getCurrentUserId } from "@/utils/sessionHelpers";
-
-// Function to generate UUID v4
-const generateUUID = () => {
-  return uuidv4();
-};
+import { callSupabaseFunction } from "@/utils/supabaseFunctions";
 
 export type OrderFormData = {
   customer_name: string;
@@ -47,90 +41,45 @@ export type Order = {
 export const useOrders = () => {
   const [isLoading, setIsLoading] = useState(false);
   
+  // Orders are created by the create-order edge function. The browser sends only
+  // product ids and quantities; prices, totals and statuses are decided on the server.
   const createOrder = async (
     catalogId: string,
-    catalogUserId: string,
+    _catalogUserId: string, // kept for call-site compatibility; the server derives the seller
     formData: OrderFormData,
-    items: CartItem[]
+    items: CartItem[],
+    checkoutKey: string
   ) => {
     try {
       setIsLoading(true);
-      
-      // Get current user session
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
 
-      if (sessionError) {
-        console.error('Error getting session:', sessionError);
-        throw new Error('Authentication error');
-      }
-
-      const userId = await getCurrentUserId();
-
-      // Validate required data
       if (!catalogId || !items.length) {
         throw new Error('Missing required order data');
       }
-
-      // Calculate total amount with type safety
-      const totalAmount = items.reduce((sum, item) =>
-        sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
-
-      // Create the order
-      const orderData: any = {
-        ...formData,
-        total_amount: totalAmount,
-        status: "pending",
-        payment_status: "pending",
-        escrow_status: "held", // Initialize escrow status as 'held' by default
-        catalog_id: catalogId,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        user_id: sessionData.session?.user?.id || userId
-      };
-
-      const orderResult = await supabase
-        .from("orders")
-        .insert(orderData)
-        .select()
-        .single();
-
-      const order = orderResult.data;
-      const orderError = orderResult.error;
-
-      if (orderError) {
-        console.error("Order creation error:", orderError);
-        throw orderError;
+      if (!checkoutKey) {
+        throw new Error('Missing checkout session');
       }
 
-      if (!order) {
-        throw new Error('Order creation failed');
-      }
+      const result = await callSupabaseFunction('create-order', {
+        catalogId,
+        checkoutKey,
+        customer: {
+          customer_name: formData.customer_name,
+          customer_email: formData.customer_email,
+          customer_phone: formData.customer_phone,
+          customer_address: formData.customer_address,
+          delivery_notes: formData.delivery_notes,
+          social_media_source: formData.social_media_source,
+        },
+        items: items.map((item) => ({
+          productId: item.id,
+          quantity: Math.floor(Number(item.quantity)),
+        })),
+      });
 
-      // Create order items - Supabase handles authentication automatically
-      const orderItems = items.map(item => ({
-        order_id: order.id,
-        product_id: item.id,
-        quantity: Number(item.quantity) || 0,
-        price_at_purchase: Number(item.price) || 0,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }));
-
-      const itemsResult = await supabase
-        .from("order_items")
-        .insert(orderItems);
-
-      const itemsError = itemsResult.error;
-
-      if (itemsError) {
-        console.error('Error creating order items:', itemsError);
-        // Attempt to delete the order if items creation fails
-        try {
-          await supabase.from("orders").delete().eq('id', order.id);
-        } catch (deleteError) {
-          console.error('Error deleting failed order:', deleteError);
-        }
-        throw itemsError;
+      const order = result?.data?.order;
+      if (!result?.status || !order) {
+        throw new Error(result?.message || 'Order creation failed');
       }
 
       toast({
@@ -140,9 +89,21 @@ export const useOrders = () => {
 
       return order;
     } catch (error: any) {
+      // callSupabaseFunction throws "Function call failed (400): {json}"; show the server's message.
+      let message: string = error?.message || 'Failed to create order';
+      const jsonStart = message.indexOf('{');
+      if (jsonStart !== -1) {
+        try {
+          const parsed = JSON.parse(message.slice(jsonStart));
+          if (parsed?.message) message = parsed.message;
+          if (parsed?.error) error.code = parsed.error;
+        } catch { /* keep original message */ }
+      }
+      error.message = message;
+
       toast({
         title: "Error creating order",
-        description: error.message || 'Failed to create order',
+        description: message,
         variant: "destructive",
       });
       throw error;
@@ -150,7 +111,7 @@ export const useOrders = () => {
       setIsLoading(false);
     }
   };
-  
+
   const getUserOrders = async () => {
     try {
       setIsLoading(true);

@@ -44,6 +44,14 @@ const Checkout = () => {
   // Get catalog and cart
   const [catalog, setCatalog] = useState<any>(null);
   const cart = useCart(catalog?.id || "");
+
+  // One idempotency key per checkout attempt. A new key is issued whenever the cart changes,
+  // so the same attempt can never create two orders but an edited cart gets a fresh order.
+  const checkoutKeyRef = useRef<string>(crypto.randomUUID());
+  const cartSignature = JSON.stringify(cart.items.map((i) => [i.id, i.quantity]));
+  useEffect(() => {
+    checkoutKeyRef.current = crypto.randomUUID();
+  }, [cartSignature]);
   
   // Use refs to store latest values to avoid stale closure issues
   const catalogRef = useRef<any>(null);
@@ -248,7 +256,8 @@ const Checkout = () => {
         catalog.id,
         catalog.user_id,
         checkoutData,
-        cart.items
+        cart.items,
+        checkoutKeyRef.current
       );
 
       console.log("Order created successfully:", order);
@@ -259,6 +268,9 @@ const Checkout = () => {
       await initializePaymentWithRetry(order, checkoutData);
     } catch (error: any) {
       console.error("Checkout error:", error);
+      if (error?.code === "checkout_key_conflict") {
+        checkoutKeyRef.current = crypto.randomUUID();
+      }
       setPaymentError(error.message || "There was a problem processing your checkout.");
       toast({
         title: "Checkout Failed",
@@ -314,7 +326,8 @@ const Checkout = () => {
         currentCatalog.id,
         currentCatalog.user_id,
         currentCheckoutData,
-        cart.items
+        cart.items,
+        checkoutKeyRef.current
       );
 
       console.log("Order created successfully:", order);
@@ -325,6 +338,9 @@ const Checkout = () => {
       await initializePaymentWithRetry(order, currentCheckoutData);
     } catch (error: any) {
       console.error("Checkout error:", error);
+      if (error?.code === "checkout_key_conflict") {
+        checkoutKeyRef.current = crypto.randomUUID();
+      }
       setPaymentError(error.message || "There was a problem processing your checkout.");
       toast({
         title: "Checkout Failed",
