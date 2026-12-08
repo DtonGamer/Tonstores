@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, ArrowRight, Calendar, DollarSign, Wallet, ArrowDown, ArrowUp, AlertCircle, Clock } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast";
 import { useProfile } from "@/hooks/useProfile";
-import { getPaystackSellerLedgerHistory, getPaystackSellerPayoutHistory, requestManualPayout } from "@/services/PaystackPaymentService";
+import { flutterwaveService } from "@/services/FlutterwaveService";
 import { format } from "date-fns";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -34,7 +34,7 @@ export function PaymentDashboard() {
         setIsLoadingBalance(true);
         setLedgerError(null);
         
-        const ledgerData = await getPaystackSellerLedgerHistory(profile.id, 20, 0);
+        const ledgerData = await flutterwaveService.getLedgerHistory(profile.id, 20, 0);
         
         if (ledgerData.entries) {
           setLedgerHistory(ledgerData.entries);
@@ -66,7 +66,7 @@ export function PaymentDashboard() {
       
       try {
         setIsLoadingHistory(true);
-        const payoutData = await getPaystackSellerPayoutHistory(profile.id, 10, 0);
+        const payoutData = await flutterwaveService.getPayoutHistory(profile.id, 10, 0);
 
         if (payoutData.payouts) {
           setPayoutHistory(payoutData.payouts);

@@ -1,9 +1,4 @@
 import { supabase } from "@/integrations/supabase/client";
-import { PaymentStatusService } from "./PaymentStatusService";
-
-type OrderStatus = 'paid' | 'failed' | 'cancelled' | 'pending' | 'processing' | 'shipped' | 'delivered' | 'dispute';
-type PaymentStatus = 'paid' | 'failed' | 'cancelled' | 'pending' | 'refunded';
-type EscrowStatus = 'held' | 'released' | 'refunded';
 
 export interface ConfirmDeliveryParams {
   orderId: string;
@@ -21,110 +16,74 @@ export interface EscrowRefundParams {
 }
 
 /**
- * Service for handling escrow-related operations
+ * Escrow operations.
+ *
+ * The browser never writes `orders.payment_status` or `orders.escrow_status`:
+ * the DB guards (migrations 20261201001000, 20261201002000, 20261201003000 and
+ * 20261201004000) reject that, and the seller ledger credit must be written in
+ * the same transaction as the release. `public.release_escrow(order_id)`
+ * (20261201005000) does both: it marks the order delivered + released and
+ * credits the seller ledger once per order. It never calls the payment provider; the seller
+ * withdraws through request_payout_atomic().
  */
 export const EscrowService = {
   /**
-   * Confirm delivery and release funds from escrow
-   * This is called by the buyer after confirming they received their order
+   * Buyer (or admin) confirms delivery and releases the seller's funds.
    */
-  async confirmDeliveryAndReleaseFunds({ orderId, userId }: ConfirmDeliveryParams) {
+  async confirmDeliveryAndReleaseFunds({ orderId }: ConfirmDeliveryParams) {
     if (!orderId) {
       console.error("Cannot confirm delivery: Missing order ID");
       return { success: false, error: "Missing order ID" };
     }
 
-    try {
-      // First, get the order details to check amount and seller account info
-      const { data: order, error: fetchError } = await supabase
-        .from('orders')
-        .select('*, catalogs (user_id)')
-        .eq('id', orderId)
-        .single();
+    const { data, error } = await supabase.rpc("release_escrow", {
+      p_order_id: orderId,
+    });
 
-      if (fetchError) {
-        console.error("Error fetching order details:", fetchError);
-        return { success: false, error: fetchError.message };
-      }
+    if (error) {
+      console.error("Error confirming delivery:", error);
 
-      if (!order) {
-        console.error("Order not found:", orderId);
-        return { success: false, error: "Order not found" };
-      }
+      const message =
+        error.code === "42501" || error.message.includes("forbidden")
+          ? "You don't have permission to confirm delivery for this order"
+          : error.message === "release_escrow_not_held"
+            ? "This order is not waiting on a release"
+            : error.message;
 
-      if (!order.catalogs || !order.catalogs.user_id) {
-        console.error("Seller user ID not found for order:", orderId);
-        return { success: false, error: "Seller information not available" };
-      }
-
-      // Get seller's profile to retrieve their Paystack subaccount code
-      const { data: sellerProfile, error: profileError } = await supabase
-        .from('profiles')
-        .select('paystack_subaccount_code')
-        .eq('id', order.catalogs.user_id)
-        .single();
-
-      if (profileError) {
-        console.error("Error fetching seller profile:", profileError);
-        return { success: false, error: "Seller account information not available" };
-      }
-
-      if (!sellerProfile.paystack_subaccount_code) {
-        console.error("Seller does not have a Paystack subaccount:", order.catalogs.user_id);
-        return { success: false, error: "Seller has not set up payment account" };
-      }
-
-      // Update the order's status and escrow status
-      const { data: updatedOrder, error } = await supabase
-        .from('orders')
-        .update({
-          status: 'delivered',
-          escrow_status: 'released',
-          release_date: new Date().toISOString(),
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', orderId)
-        .eq('escrow_status', 'held') // Only allow release if currently held
-        .select()
-        .single();
-
-      if (error) {
-        console.error("Error confirming delivery:", error);
-
-        // Check if the error is due to permission issues or business rule violations
-        if (error.code === '42501' || error.message.includes('permission')) {
-          return { success: false, error: "You don't have permission to confirm delivery for this order" };
-        }
-
-        return { success: false, error: error.message };
-      }
-
-      // In a complete implementation, you would call Paystack's disbursement API here
-      // to transfer the funds to the seller's account
-      // Note: For true escrow functionality with Paystack, you would need to:
-      // 1. Initially route payments to a platform account using incomeSplitConfig
-      // 2. Hold the funds in the platform account until delivery confirmation
-      // 3. On delivery confirmation, process a disbursement to the seller's account
-      // For now, we're tracking this in the database status and in a real implementation,
-      // you would execute the disbursement via Paystack's API
-      await this.releaseFundsToSeller(orderId, sellerProfile.paystack_subaccount_code);
-
-      console.log(`Successfully confirmed delivery and released funds for order ${orderId}`, updatedOrder);
-
-      return {
-        success: true,
-        order: updatedOrder,
-        message: "Delivery confirmed and funds release process initiated"
-      };
-    } catch (error) {
-      console.error("Error confirming delivery and releasing funds:", error);
-      return { success: false, error };
+      return { success: false, error: message };
     }
+
+    return {
+      success: true,
+      order: data,
+      message: "Delivery confirmed and seller funds released",
+    };
   },
 
   /**
-   * Seller ships the order - this moves the order from processing to shipped
-   * but funds remain in escrow
+   * Admin release. Same server function, so it is idempotent and identical to
+   * the buyer path.
+   */
+  async adminReleaseEscrowFunds({ orderId }: EscrowReleaseParams) {
+    return this.confirmDeliveryAndReleaseFunds({ orderId });
+  },
+
+  /**
+   * Admin refund. Not implemented: a refund must go through the Flutterwave refund
+   * API and then set `escrow_status` server-side. Writing the column from the
+   * browser is blocked by the orders guard, and doing it without the refund
+   * would leave the buyer's money with the platform.
+   */
+  async adminRefundEscrowFunds(_: EscrowRefundParams) {
+    return {
+      success: false,
+      error: "Refunds are not implemented yet (Flutterwave refund API, Phase 5)",
+    };
+  },
+
+  /**
+   * Seller ships the order. The orders guard allows the seller to move a paid
+   * order to processing/shipped; funds stay in escrow.
    */
   async markOrderAsShipped(orderId: string) {
     if (!orderId) {
@@ -133,14 +92,13 @@ export const EscrowService = {
     }
 
     try {
-      // Update order status to shipped while keeping funds in escrow
       const { data, error } = await supabase
-        .from('orders')
+        .from("orders")
         .update({
-          status: 'shipped',
-          updated_at: new Date().toISOString()
+          status: "shipped",
+          updated_at: new Date().toISOString(),
         })
-        .eq('id', orderId)
+        .eq("id", orderId)
         .select()
         .single();
 
@@ -149,12 +107,10 @@ export const EscrowService = {
         return { success: false, error: error.message };
       }
 
-      console.log(`Successfully marked order ${orderId} as shipped`, data);
-
-      return { 
-        success: true, 
+      return {
+        success: true,
         order: data,
-        message: "Order marked as shipped successfully" 
+        message: "Order marked as shipped successfully",
       };
     } catch (error) {
       console.error("Error marking order as shipped:", error);
@@ -163,21 +119,8 @@ export const EscrowService = {
   },
 
   /**
-   * Admin function to manually release funds from escrow
-   */
-  async adminReleaseEscrowFunds({ orderId, adminId }: EscrowReleaseParams) {
-    return PaymentStatusService.releaseEscrowFunds(orderId, adminId);
-  },
-
-  /**
-   * Admin function to manually refund funds from escrow
-   */
-  async adminRefundEscrowFunds({ orderId, adminId }: EscrowRefundParams) {
-    return PaymentStatusService.refundEscrowFunds(orderId, adminId);
-  },
-
-  /**
-   * Get escrow summary for a user
+   * Escrow summary for a seller: orders where the user owns the catalog, funds
+   * still held.
    */
   async getUserEscrowSummary(userId: string) {
     if (!userId) {
@@ -186,29 +129,28 @@ export const EscrowService = {
     }
 
     try {
-      // Get orders where user is seller with held funds
       const { data: sellerOrders, error: sellerError } = await supabase
-        .from('orders')
-        .select('id, total_amount, customer_name, created_at, escrow_status')
-        .eq('user_id', userId)
-        .eq('escrow_status', 'held')
-        .gt('total_amount', 0);
+        .from("orders")
+        .select("id, total_amount, customer_name, created_at, escrow_status, catalogs!inner(user_id)")
+        .eq("catalogs.user_id", userId)
+        .eq("escrow_status", "held")
+        .gt("total_amount", 0);
 
       if (sellerError) {
         console.error("Error getting seller escrow orders:", sellerError);
         return { success: false, error: sellerError.message };
       }
 
-      // Calculate total held amount
-      const totalHeld = sellerOrders?.reduce((sum, order) => sum + (order.total_amount || 0), 0) || 0;
+      const totalHeld =
+        sellerOrders?.reduce((sum, order) => sum + (order.total_amount || 0), 0) || 0;
 
-      return { 
+      return {
         success: true,
         summary: {
           heldOrders: sellerOrders || [],
           totalHeldAmount: totalHeld,
-          count: sellerOrders?.length || 0
-        }
+          count: sellerOrders?.length || 0,
+        },
       };
     } catch (error) {
       console.error("Error getting user escrow summary:", error);
@@ -217,57 +159,7 @@ export const EscrowService = {
   },
 
   /**
-   * Actually release funds to seller using Paystack transfer API
-   * Note: Paystack doesn't have native escrow, so this assumes funds were held separately
-   */
-  async releaseFundsToSeller(orderId: string, subAccountCode: string) {
-    try {
-      // Get the order details to get the amount to transfer
-      const { data: order, error: fetchError } = await supabase
-        .from('orders')
-        .select('total_amount, customer_name, customer_email')
-        .eq('id', orderId)
-        .single();
-
-      if (fetchError || !order) {
-        console.error("Error fetching order for fund release:", fetchError);
-        throw new Error("Could not fetch order details for fund release");
-      }
-
-      // Note: Paystack doesn't have native escrow functionality
-      // In a Paystack implementation, you would typically:
-      // 1. Hold the funds manually in your platform account (if using subaccounts)
-      // 2. Release funds via transfers when delivery is confirmed
-      // For now, we'll call the Paystack release escrow funds function
-      const releaseData = {
-        orderId: orderId,
-        recipientSubaccountCode: subAccountCode,
-        amount: order.total_amount, // Optional - if not provided, will use order total
-        reason: `Payment for order ${orderId}`,
-        dev_mode: import.meta.env.MODE === 'development' || import.meta.env.DEV_MODE === 'true' // Pass development mode flag
-      };
-
-      // Call the Supabase function to process the payout
-      const { data, error } = await supabase.functions.invoke('paystack-release-escrow-funds', {
-        body: releaseData
-      });
-
-      if (error) {
-        console.error("Error releasing funds to seller:", error);
-        throw new Error(error.message || "Failed to release funds to seller");
-      }
-
-      console.log("Fund release result:", data);
-
-      return { success: true, result: data };
-    } catch (error) {
-      console.error("Error in releaseFundsToSeller:", error);
-      return { success: false, error };
-    }
-  },
-
-  /**
-   * Get order details with escrow status
+   * Order details with escrow status.
    */
   async getOrderWithEscrowStatus(orderId: string) {
     if (!orderId) {
@@ -277,7 +169,7 @@ export const EscrowService = {
 
     try {
       const { data, error } = await supabase
-        .from('orders')
+        .from("orders")
         .select(`
           *,
           catalogs (
@@ -285,7 +177,7 @@ export const EscrowService = {
             slug
           )
         `)
-        .eq('id', orderId)
+        .eq("id", orderId)
         .single();
 
       if (error) {
@@ -298,5 +190,5 @@ export const EscrowService = {
       console.error("Error getting order details:", error);
       return { success: false, error };
     }
-  }
+  },
 };

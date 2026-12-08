@@ -25,7 +25,7 @@ import {
 import { Order } from "@/hooks/useOrders";
 import OrderDetails from "@/components/orders/OrderDetails";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { PaymentStatusService } from "@/services/PaymentStatusService";
+import { EscrowService } from "@/services/EscrowService";
 
 const OrderManagement = () => {
   const { user } = useAuth();
@@ -164,17 +164,31 @@ const OrderManagement = () => {
   
   const handleStatusUpdate = async (orderId: string, status: string, paymentStatus?: string, escrowStatus?: string) => {
     try {
-      // First update the order status using PaymentStatusService
-      const success = await PaymentStatusService.updateOrderStatusClient(
-        orderId,
-        status as any, // Type assertion as we're dealing with string values
-        paymentStatus as any, // Type assertion
-        undefined, // reference
-        escrowStatus as any // Type assertion
-      );
+      // Money state is server-owned: payment_status comes from the Flutterwave
+      // webhook, escrow_status from release_escrow(). Fulfilment status is the
+      // only thing this panel may write.
+      if (paymentStatus) {
+        throw new Error("Payment status is set by the payment provider and cannot be edited here");
+      }
 
-      if (!success) {
-        throw new Error("Failed to update order status");
+      if (escrowStatus === "released" || status === "delivered") {
+        const result = await EscrowService.adminReleaseEscrowFunds({ orderId });
+        if (!result.success) {
+          throw new Error(result.error || "Failed to release escrow");
+        }
+        status = "delivered";
+        escrowStatus = "released";
+      } else if (escrowStatus) {
+        throw new Error("Escrow status can only be changed by releasing the escrow");
+      } else {
+        const { error } = await supabase
+          .from("orders")
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq("id", orderId);
+
+        if (error) {
+          throw error;
+        }
       }
 
       // Update the local state

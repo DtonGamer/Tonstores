@@ -195,71 +195,13 @@ export class AffiliateService {
         return; // No referral source
       }
 
-      // First, try to match by user ID (for URL referrals)
-      let referrerIdResult = null;
-
-      // Validate that referrerId might be a user ID (UUID format)
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-      if (uuidRegex.test(referrerId)) {
-        // It looks like a user ID, try to find the user directly
-        const { data: referrerData, error: referrerError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('id', referrerId)
-          .single();
-
-        if (!referrerError && referrerData) {
-          referrerIdResult = referrerData.id;
-        }
-      }
-
-      // If not found by ID, try to match by referral code (for both URL and manual codes)
-      if (!referrerIdResult) {
-        const { data: referrerData, error: referrerError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('referral_code', referrerId)
-          .single();
-
-        if (!referrerError && referrerData) {
-          referrerIdResult = referrerData.id;
-        }
-      }
-
-      // If still no referrer found, try to match by business name (for manual referral codes)
-      if (!referrerIdResult) {
-        // First try exact match on business name
-        const { data: referrerData, error: referrerError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('business_name', referrerId)
-          .limit(1)
-          .single();
-
-        if (!referrerError && referrerData) {
-          referrerIdResult = referrerData.id;
-        }
-      }
-
-      // If still no referrer found, try case-insensitive partial match
-      if (!referrerIdResult) {
-        const { data: referrerData, error: referrerError } = await supabase
-          .from('profiles')
-          .select('id, business_name')
-          .ilike('business_name', `%${referrerId}%`) // Case-insensitive partial match
-          .limit(1);
-
-        if (!referrerError && referrerData && referrerData.length > 0) {
-          // Verify it's an exact match despite case differences
-          const exactMatch = referrerData.find(profile =>
-            profile.business_name.toLowerCase() === referrerId.toLowerCase()
-          );
-          if (exactMatch) {
-            referrerIdResult = exactMatch.id;
-          }
-        }
-      }
+      // Profiles are closed to other users' rows (migration 20261201002000), so
+      // the id / referral code / business name lookup is a definer function.
+      const { data: resolvedReferrer } = await (supabase as any).rpc(
+        "resolve_referrer",
+        { p_code: referrerId },
+      );
+      const referrerIdResult: string | null = resolvedReferrer ?? null;
 
       if (referrerIdResult) {
         // Make sure we're not trying to create a self-referral

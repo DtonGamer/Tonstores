@@ -5,7 +5,7 @@ import { CheckCircle2, Loader2, AlertCircle, Wallet, CreditCard, Building, Dolla
 import { useToast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { ProfileBase } from "@/types/profile";
-import { getPaystackSellerLedgerHistory, requestManualPayout } from "@/services/PaystackPaymentService";
+import { flutterwaveService } from "@/services/FlutterwaveService";
 import { formatCurrency } from "@/utils/format";
 
 interface BankAccount {
@@ -108,7 +108,7 @@ export default function ConnectedAccountInfo({ profile }: ConnectedAccountInfoPr
 
       try {
         setIsLoadingBalance(true);
-        const ledgerData = await getPaystackSellerLedgerHistory(profile.id, 1, 0);
+        const ledgerData = await flutterwaveService.getLedgerHistory(profile.id, 1, 0);
         setBalance(ledgerData.summary.balance);
       } catch (error: any) {
         console.error("Error loading balance:", error);
@@ -128,7 +128,7 @@ export default function ConnectedAccountInfo({ profile }: ConnectedAccountInfoPr
     setIsRequestingPayout(true);
     
     try {
-      const result = await requestManualPayout(profile.id);
+      const result = await flutterwaveService.requestPayout();
       
       toast({
         title: "Payout Successful!",
@@ -136,7 +136,7 @@ export default function ConnectedAccountInfo({ profile }: ConnectedAccountInfoPr
       });
       
       // Refresh balance
-      const ledgerData = await getPaystackSellerLedgerHistory(profile.id, 1, 0);
+      const ledgerData = await flutterwaveService.getLedgerHistory(profile.id, 1, 0);
       setBalance(ledgerData.summary.balance);
       
     } catch (error: any) {
@@ -271,7 +271,7 @@ export default function ConnectedAccountInfo({ profile }: ConnectedAccountInfoPr
               <div>
                 <h4 className="font-semibold text-blue-900 dark:text-blue-100">Payout Schedule</h4>
                 <p className="text-sm text-blue-700 dark:text-blue-300 mt-1">
-                  Paystack's standard payout schedule is typically T+1 (next working day) for Nigeria,
+                  Payouts settle on the next working day (T+1) for Nigeria,
                   with funds automatically settled to your bank account.
                 </p>
               </div>

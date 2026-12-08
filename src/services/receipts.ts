@@ -1,6 +1,5 @@
 import { toast } from 'react-hot-toast';
-import { paymentConfig } from '@/lib/config';
-import { unifiedPaystackService } from './UnifiedPaystackService';
+import { flutterwaveService } from './FlutterwaveService';
 
 /**
  * Service functions for handling transaction receipts
@@ -20,17 +19,14 @@ interface SendReceiptProps {
  * @returns Promise with the result
  */
 export const sendTransactionReceipts = async (params: SendReceiptProps): Promise<{ success: boolean; message: string }> => {
-  const { reference, sellerId } = params;
+  const { reference } = params;
   
   try {
-    const result = await unifiedPaystackService.sendTransactionReceipt({
-      reference,
-      seller_id: sellerId,
-    });
+    const result = await flutterwaveService.getReceipt({ reference });
 
     return {
       success: true,
-      message: result.message || 'Receipts sent successfully',
+      message: result.message || 'Receipt generated',
     };
   } catch (error) {
     console.error('Error sending transaction receipts:', error);
@@ -66,6 +62,6 @@ interface ConfigureWebhookProps {
   webhookUrl?: string;
 }
 
-// Note: Paystack webhook configuration is typically done in the Paystack dashboard
-// and not programmatically per seller. The application's webhook endpoint is already
-// configured to handle all Paystack events.
+// Note: the payment webhook is configured once for the platform in the
+// Flutterwave dashboard, not programmatically per seller. The application's
+// webhook endpoint already handles all Flutterwave events.

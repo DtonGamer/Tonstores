@@ -8,6 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { StockService } from "@/services/StockService";
 import { toast } from "react-hot-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { flutterwaveService } from "@/services/FlutterwaveService";
 
 // WhatsApp icon component
 const WhatsAppIcon = ({ size = 24, className = "" }) => (
@@ -33,6 +34,9 @@ const OrderSuccess = () => {
   const [order, setOrder] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [sellerContact, setSellerContact] = useState<string | null>(null);
+  // Kept separately because the status poll replaces `order` with the bare row,
+  // which drops the joined catalogs.slug used for "Continue Shopping".
+  const [catalogSlug, setCatalogSlug] = useState<string | null>(null);
 
   // Handle query parameters for order ID and reference
   const searchParams = new URLSearchParams(location.search);
@@ -51,9 +55,10 @@ const OrderSuccess = () => {
   }, [returnUrl]);
 
   const handleRedirect = () => {
-    // If we have the order with catalog info, use that
-    if (order?.catalogs?.slug) {
-      navigate(`/c/${order.catalogs.slug}`);
+    // Back to the storefront this order came from, when we know it.
+    const slug = order?.catalogs?.slug || catalogSlug;
+    if (slug) {
+      navigate(`/c/${slug}`);
       return;
     }
     
@@ -78,7 +83,7 @@ const OrderSuccess = () => {
       // First, find the seller's user_id from the catalog
       const { data: catalogData, error: catalogError } = await supabase
         .from('catalogs')
-        .select('user_id')
+        .select('user_id, slug')
         .eq('id', catalogId)
         .single();
         
@@ -86,13 +91,17 @@ const OrderSuccess = () => {
         console.error("Failed to fetch catalog owner:", catalogError);
         return;
       }
+
+      if (catalogData.slug) {
+        setCatalogSlug(catalogData.slug);
+      }
       
       // Then, get the seller's WhatsApp contact from profiles
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
+      const { data: profileData, error: profileError } = await (supabase as any)
+        .from('public_seller_profiles')
         .select('whatsapp_support')
         .eq('id', catalogData.user_id)
-        .single();
+        .maybeSingle();
         
       if (profileError || !profileData) {
         console.error("Failed to fetch seller profile:", profileError);
@@ -181,9 +190,22 @@ const OrderSuccess = () => {
     loadOrderDetails();
   }, [id, orderIdFromUrl, orderDetails, getOrderDetails]);
 
-  // Poll for order status updates if we have an order ID from URL
+  // Ask the server to verify the payment once. The redirect's query string is
+  // not trusted; flutterwave-verify-payment checks the transaction with
+  // Flutterwave before it can mark the order paid.
   useEffect(() => {
-    if (!orderIdFromUrl) return;
+    const orderId = id || orderIdFromUrl;
+    if (!orderId) return;
+
+    flutterwaveService.verifyPayment(orderId).catch((error) => {
+      console.error("Payment verification failed:", error);
+    });
+  }, [id, orderIdFromUrl]);
+
+  // Poll for order status updates while the webhook/verify settles the order.
+  useEffect(() => {
+    const orderId = id || orderIdFromUrl;
+    if (!orderId) return;
 
     let pollInterval: NodeJS.Timeout;
 
@@ -192,7 +214,7 @@ const OrderSuccess = () => {
         const { data: orderData, error } = await supabase
           .from('orders')
           .select('*')
-          .eq('id', orderIdFromUrl)
+          .eq('id', orderId)
           .single();
 
         if (error) {
@@ -222,7 +244,7 @@ const OrderSuccess = () => {
         clearInterval(pollInterval);
       }
     };
-  }, [orderIdFromUrl]);
+  }, [id, orderIdFromUrl]);
 
   if (isLoading) {
     return (

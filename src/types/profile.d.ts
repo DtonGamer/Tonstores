@@ -9,9 +9,6 @@ export interface ProfileBase {
   contact_email?: string;
   phone_number?: string;
   role?: 'user' | 'admin';
-  paystack_subaccount_code?: string;
-  paystack_api_key?: string;
-  paystack_secret_key?: string;
   email_support?: string;
   whatsapp_support?: string;
   twitter_handle?: string;

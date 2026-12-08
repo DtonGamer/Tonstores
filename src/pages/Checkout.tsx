@@ -6,12 +6,11 @@ import { Separator } from "@/components/ui/separator";
 import { useCart } from "@/hooks/useCart";
 import { useCatalog } from "@/hooks/useCatalog";
 import { useOrders, OrderFormData } from "@/hooks/useOrders";
-import { useSimplifiedPaystackPayment } from "@/hooks/useSimplifiedPaystackPayment";
+import { useFlutterwavePayment } from "@/hooks/useFlutterwavePayment";
 import { toast } from "@/components/ui/use-toast";
 import CheckoutForm from "@/components/checkout/CheckoutForm";
 import { Card, CardContent } from "@/components/ui/card";
 import { CancelPaymentDialog } from "@/components/modals/CancelPaymentDialog";
-import { PaymentStatusService } from "@/services/PaymentStatusService";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { getCurrentUserId } from "@/utils/sessionHelpers";
 import { QuickAccountCreation } from "@/components/checkout/QuickAccountCreation";
@@ -39,7 +38,7 @@ const Checkout = () => {
     handleCancelDeny,
     paymentRetryAvailable,
     currentOrderId
-  } = useSimplifiedPaystackPayment();
+  } = useFlutterwavePayment();
   
   // Get catalog and cart
   const [catalog, setCatalog] = useState<any>(null);
@@ -71,14 +70,11 @@ const Checkout = () => {
   const sessionStorageKey = `catalog_${slug}`;
   
   // Handle payment cancellation
+  // The order keeps its status here. The server decides: flutterwave-reconcile-order
+  // cancels an abandoned transaction, and the expiry job fails a stale pending
+  // order. The browser cannot write order status (see migration 20261201001000).
   const handlePaymentCancel = async () => {
     if (orderId) {
-      try {
-        await PaymentStatusService.updateOrderStatusClient(orderId, 'cancelled', 'cancelled');
-      } catch (error) {
-        console.error("Error updating order status during cancellation:", error);
-      }
-      
       setIsSubmitting(false);
       toast({
         title: "Payment Cancelled",
@@ -104,32 +100,20 @@ const Checkout = () => {
   // Handle payment failure
   const handlePaymentFailure = async (errorMessage: string) => {
     if (orderId) {
-      try {
-        await PaymentStatusService.updateOrderStatusClient(orderId, 'failed', 'failed');
-        
-        setIsSubmitting(false);
-        toast({
-          title: "Payment Failed",
-          description: errorMessage || "Your payment could not be processed.",
-          variant: "destructive",
-        });
-        
-        if (slug) {
-          navigate(`/c/${slug}`, { 
-            state: { 
-              payment_failed: true,
-              order_id: orderId
-            },
-            replace: true // Use replace to avoid adding to history stack
-          });
-        }
-      } catch (error) {
-        console.error("Error updating order status during payment failure:", error);
-        setIsSubmitting(false);
-        toast({
-          title: "Payment Error",
-          description: "There was a problem processing your payment.",
-          variant: "destructive",
+      setIsSubmitting(false);
+      toast({
+        title: "Payment Failed",
+        description: errorMessage || "Your payment could not be processed.",
+        variant: "destructive",
+      });
+
+      if (slug) {
+        navigate(`/c/${slug}`, {
+          state: {
+            payment_failed: true,
+            order_id: orderId
+          },
+          replace: true // Use replace to avoid adding to history stack
         });
       }
     }
@@ -279,14 +263,7 @@ const Checkout = () => {
       });
       setIsSubmitting(false);
 
-      // Handle the case where order was created but payment failed
-      if (orderId) {
-        try {
-          await PaymentStatusService.updateOrderStatusClient(orderId, 'failed', 'failed');
-        } catch (statusError) {
-          console.error("Error updating order status after failed payment:", statusError);
-        }
-      }
+      // The order stays pending; the expiry job fails it after 30 minutes.
     }
   };
 
@@ -349,14 +326,7 @@ const Checkout = () => {
       });
       setIsSubmitting(false);
 
-      // Handle the case where order was created but payment failed
-      if (orderId) {
-        try {
-          await PaymentStatusService.updateOrderStatusClient(orderId, 'failed', 'failed');
-        } catch (statusError) {
-          console.error("Error updating order status after failed payment:", statusError);
-        }
-      }
+      // The order stays pending; the expiry job fails it after 30 minutes.
     }
   }, [cart.items, createOrder, orderId]); // Removed checkoutData and catalog from dependencies
 

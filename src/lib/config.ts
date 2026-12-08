@@ -24,18 +24,6 @@ function getEnv(key: string): string | undefined {
  * Payment configuration
  */
 export const paymentConfig = {
-  // Paystack configuration
-  paystack: {
-    publicKey: () => {
-      // In production, only use VITE_ prefixed variables
-      if (environment.isProduction()) {
-        return getEnv('VITE_PAYSTACK_PUBLIC_KEY');
-      }
-      // In development, fall back to non-prefixed variables if needed
-      return getEnv('VITE_PAYSTACK_PUBLIC_KEY') || getEnv('PAYSTACK_PUBLIC_KEY');
-    },
-    percentageFee: 0.015, // 1.5% fee
-  },
   // Base URL for API calls
   apiBaseUrl: () => {
     // Use environment variable if available

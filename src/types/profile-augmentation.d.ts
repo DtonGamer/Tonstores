@@ -6,12 +6,6 @@ declare module "@/types/profile" {
     kyc_verified?: boolean;
     kyc_verified_at?: string;
     role: Role;
-    paystack_subaccount_code?: string;
-    paystack_account_number?: string;
-    paystack_bvn?: string;
-    paystack_kyc_status?: string;
-    paystack_kyc_submitted_at?: string;
-    paystack_percentage_charge?: number;
   }
 }
 
@@ -21,11 +15,5 @@ declare module '@/hooks/useProfile' {
     kyc_verified?: boolean;
     kyc_verified_at?: string;
     role?: Role;
-    paystack_subaccount_code?: string;
-    paystack_account_number?: string;
-    paystack_bvn?: string;
-    paystack_kyc_status?: string;
-    paystack_kyc_submitted_at?: string;
-    paystack_percentage_charge?: number;
   }
 } 

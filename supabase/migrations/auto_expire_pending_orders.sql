@@ -1,80 +1,45 @@
--- Migration to add automatic expiration of pending orders after 30 minutes
--- This will update both status and payment_status to 'failed' if the order remains in 'pending' state
+-- Expiry sweep for stale pending orders.
+--
+-- The live database ended up with four overlapping triggers on orders, one of them
+-- unconditional BEFORE UPDATE. The single trigger (orders_expire_pending) and the
+-- expire_pending_orders() function now live in
+-- 20261201001000_orders_lockdown.sql. This file keeps only the periodic sweep that
+-- catches rows nobody touched.
 
--- Create a function to check and expire pending orders
-CREATE OR REPLACE FUNCTION expire_pending_orders() RETURNS TRIGGER AS $$
-BEGIN
-  -- Check if the order has been in pending status for more than 30 minutes
-  IF (NEW.status = 'pending' AND NEW.payment_status = 'pending' AND 
-      (EXTRACT(EPOCH FROM (NOW() - NEW.created_at)) > 1800)) THEN
-    
-    -- Update the order status to failed
-    NEW.status := 'failed';
-    NEW.payment_status := 'failed';
-    NEW.updated_at := NOW();
-    
-    -- Add a note about the automatic expiration
-    NEW.notes := COALESCE(NEW.notes, '') || 
-                 CASE WHEN NEW.notes IS NULL OR NEW.notes = '' 
-                      THEN '' 
-                      ELSE E'\n' 
-                 END || 
-                 'Order automatically expired after 30 minutes in pending status.';
-  END IF;
-  
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
+alter table public.orders
+  add column if not exists notes text;
 
--- Create a trigger to run the function before any update to the orders table
-DROP TRIGGER IF EXISTS check_pending_orders_trigger ON orders;
-CREATE TRIGGER check_pending_orders_trigger
-BEFORE UPDATE ON orders
-FOR EACH ROW
-EXECUTE FUNCTION expire_pending_orders();
+comment on column public.orders.notes is 'Additional notes about the order, including automatic system messages.';
 
--- Create a scheduled function to periodically check for expired orders
--- This will run every 5 minutes to catch any orders that haven't been updated
-CREATE OR REPLACE FUNCTION check_expired_pending_orders() RETURNS void AS $$
-BEGIN
-  UPDATE orders
-  SET 
-    status = 'failed',
-    payment_status = 'failed',
-    updated_at = NOW(),
-    notes = COALESCE(notes, '') || 
-            CASE WHEN notes IS NULL OR notes = '' 
-                 THEN '' 
-                 ELSE E'\n' 
-            END || 
-            'Order automatically expired after 30 minutes in pending status.'
-  WHERE 
-    status = 'pending' AND 
-    payment_status = 'pending' AND
-    EXTRACT(EPOCH FROM (NOW() - created_at)) > 1800;
-END;
-$$ LANGUAGE plpgsql;
+create or replace function public.check_expired_pending_orders()
+returns void
+language plpgsql
+set search_path = 'public'
+as $$
+begin
+  update public.orders
+     set status = 'failed',
+         payment_status = 'failed',
+         updated_at = now(),
+         notes = coalesce(notes, '') ||
+                 case when notes is null or notes = '' then '' else E'\n' end ||
+                 'Order automatically expired after 30 minutes in pending status.'
+   where status = 'pending'
+     and payment_status = 'pending'
+     and extract(epoch from (now() - created_at)) > 1800;
+end;
+$$;
 
--- Add notes column to orders table if it doesn't exist
-ALTER TABLE orders 
-ADD COLUMN IF NOT EXISTS notes TEXT;
-
--- Comment on the new column
-COMMENT ON COLUMN orders.notes IS 'Additional notes about the order, including automatic system messages';
-
--- Create a cron job to run the check_expired_pending_orders function every 5 minutes
--- Note: This requires pg_cron extension to be enabled on your Supabase instance
--- If pg_cron is not available, you'll need to implement this check in your application code
-DO $$
-BEGIN
-  -- Check if pg_cron extension exists
-  IF EXISTS (
-    SELECT 1 FROM pg_extension WHERE extname = 'pg_cron'
-  ) THEN
-    -- Schedule the job
-    PERFORM cron.schedule('check-expired-orders', '*/5 * * * *', 'SELECT check_expired_pending_orders()');
-  ELSE
-    -- Log a warning that pg_cron is not available
-    RAISE NOTICE 'pg_cron extension is not available. You will need to implement order expiration checks in your application code.';
-  END IF;
-END $$; 
+-- Requires pg_cron; harmless no-op otherwise.
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule(
+      'check-expired-orders',
+      '*/5 * * * *',
+      'select public.check_expired_pending_orders()'
+    );
+  else
+    raise notice 'pg_cron is not available; expiry runs only when a pending order is updated.';
+  end if;
+end $$;

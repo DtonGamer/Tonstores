@@ -17,10 +17,6 @@ export interface UserProfile {
   user_type: UserType;
   created_at: string;
   updated_at: string;
-  paystack_public_key?: string;
-  paystack_secret_key?: string;
-  paystack_subaccount_id?: string;
-  paystack_subaccount_code?: string;
   email_support?: string;
   whatsapp_support?: string;
   twitter_handle?: string;

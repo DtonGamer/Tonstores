@@ -16,11 +16,6 @@ export type Profile = {
   business_address?: string;
   phone_number?: string;
   business_description?: string;
-  paystack_subaccount_code?: string;
-  paystack_bvn?: string;
-  paystack_kyc_status?: string;
-  paystack_kyc_submitted_at?: string;
-  paystack_percentage_charge?: number;
   kyc_verified?: boolean;
   kyc_verified_at?: string;
   email_support?: string;
@@ -52,11 +47,6 @@ type ProfileUpdate = {
   business_address?: string;
   phone_number?: string;
   business_description?: string;
-  paystack_subaccount_code?: string;
-  paystack_bvn?: string;
-  paystack_kyc_status?: string;
-  paystack_kyc_submitted_at?: string;
-  paystack_percentage_charge?: number;
   kyc_verified?: boolean;
   kyc_verified_at?: string;
   email_support?: string;
@@ -83,11 +73,12 @@ export const getAdminProfile = async (): Promise<ProfileBase | null> => {
   if (adminProfileCache) return adminProfileCache;
   
   try {
-    const { data, error } = await supabase
-      .from("profiles")
+    // Admin support contact comes from the catalog-safe view: profiles is closed
+    // to other users' rows after migration 20261201002000.
+    const { data, error } = await (supabase as any)
+      .from("public_seller_profiles")
       .select("*")
       .eq("id", ADMIN_USER_ID)
-      .eq("role", "admin")
       .maybeSingle();
       
     if (error) {
@@ -95,8 +86,8 @@ export const getAdminProfile = async (): Promise<ProfileBase | null> => {
       return null;
     }
     
-    adminProfileCache = data;
-    return data;
+    adminProfileCache = data as unknown as ProfileBase;
+    return adminProfileCache;
   } catch (error) {
     console.error("Error fetching admin profile:", error);
     return null;

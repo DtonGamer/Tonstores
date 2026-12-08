@@ -12,13 +12,11 @@
     "build:dev": "vite build --mode production",
     "lint": "eslint .",
     "preview": "vite preview",
-    "process-payouts": "node scripts/process-payouts.js",
     "vercel-build": "npm run build",
     "deploy-functions": "supabase functions deploy"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
-    "@paystack/inline-js": "^2.22.7",
     "@radix-ui/react-accordion": "^1.2.0",
     "@radix-ui/react-alert-dialog": "^1.1.1",
     "@radix-ui/react-aspect-ratio": "^1.1.0",
@@ -93,7 +91,6 @@
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.9",
     "globals": "^15.9.0",
-    "react-paystack": "^6.0.0",
     "supabase": "^2.1.4",
     "svg2img": "^1.0.0-beta.2",
     "typescript": "^5.8.3",

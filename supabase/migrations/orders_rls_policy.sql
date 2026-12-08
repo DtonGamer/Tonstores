@@ -1,69 +1,50 @@
--- Drop existing policies if they conflict
-DROP POLICY IF EXISTS "Allow order status updates" ON orders;
+-- Order status auditing only.
+--
+-- This file used to also create two wide-open UPDATE policies ("Allow order status
+-- updates", "Allow webhook order status updates") with USING (true). They are not in
+-- the live database and let anyone rewrite payment fields; the canonical policies are
+-- in 20261201001000_orders_lockdown.sql. Do not reintroduce policies here.
 
--- Create policy to allow order status updates for all orders
--- This policy allows any authenticated or unauthenticated user to update order status
--- Note: In production, you may want to add additional security constraints
-CREATE POLICY "Allow order status updates"
-ON orders
-FOR UPDATE 
-USING (true)  -- Allow for all orders
-WITH CHECK (
-  -- Only allow updating these specific fields
-  (
-    NEW.status IN ('pending', 'paid', 'cancelled', 'failed') AND
-    NEW.payment_status IN ('pending', 'paid', 'cancelled', 'failed')
-  )
+create table if not exists public.order_status_logs (
+  id uuid default uuid_generate_v4() primary key,
+  order_id uuid references public.orders(id) not null,
+  previous_status varchar not null,
+  new_status varchar not null,
+  previous_payment_status varchar not null,
+  new_payment_status varchar not null,
+  created_at timestamp with time zone default now() not null
 );
 
--- You might also need this policy for the webhook functions
-CREATE POLICY "Allow webhook order status updates"
-ON orders
-FOR UPDATE 
-USING (true)
-WITH CHECK (true);
-
--- Add a trigger to log order status changes
-CREATE OR REPLACE FUNCTION log_order_status_change()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO order_status_logs (
+create or replace function public.log_order_status_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = 'public'
+as $$
+begin
+  insert into public.order_status_logs (
     order_id,
     previous_status,
     new_status,
     previous_payment_status,
     new_payment_status,
     created_at
-  ) VALUES (
-    NEW.id,
-    OLD.status,
-    NEW.status,
-    OLD.payment_status,
-    NEW.payment_status,
-    NOW()
+  ) values (
+    new.id,
+    old.status,
+    new.status,
+    old.payment_status,
+    new.payment_status,
+    now()
   );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
+  return new;
+end;
+$$;
 
--- Create the order_status_logs table if it doesn't exist
-CREATE TABLE IF NOT EXISTS order_status_logs (
-  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
-  order_id UUID REFERENCES orders(id) NOT NULL,
-  previous_status VARCHAR NOT NULL,
-  new_status VARCHAR NOT NULL,
-  previous_payment_status VARCHAR NOT NULL,
-  new_payment_status VARCHAR NOT NULL,
-  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL
-);
-
--- Add the trigger to the orders table
-DROP TRIGGER IF EXISTS order_status_change_trigger ON orders;
-CREATE TRIGGER order_status_change_trigger
-AFTER UPDATE OF status, payment_status ON orders
-FOR EACH ROW
-WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.payment_status IS DISTINCT FROM NEW.payment_status)
-EXECUTE FUNCTION log_order_status_change();
-
--- Comment for the policy
-COMMENT ON POLICY "Allow order status updates" ON orders IS 'Allows updating order status regardless of authenticated user'; 
+drop trigger if exists order_status_change_trigger on public.orders;
+create trigger order_status_change_trigger
+  after update of status, payment_status on public.orders
+  for each row
+  when (old.status is distinct from new.status
+        or old.payment_status is distinct from new.payment_status)
+  execute function public.log_order_status_change();

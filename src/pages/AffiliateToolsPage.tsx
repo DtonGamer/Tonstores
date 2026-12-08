@@ -58,7 +58,7 @@ Just checking in. If you've been juggling WhatsApp, Instagram and TikTok to sell
 const answers = [
   { id: "q1", title: "What is it?", content: "It's one link for all your products. Customers open it, pick what they want and order. You manage everything in one place." },
   { id: "q2", title: "Is it free?", content: "Yes, you can start free with up to 10 products. Paid plans are there if you need more." },
-  { id: "q3", title: "How do I get paid?", content: "Customers pay at checkout through Paystack. The payment is held until they confirm delivery, then it's released to you." },
+  { id: "q3", title: "How do I get paid?", content: "Customers pay at checkout through Flutterwave. The payment is held until they confirm delivery, then it's released to you." },
   { id: "q4", title: "Why not just use Instagram?", content: "Instagram can change how many people see your posts. Your Tonstores link and your customers stay yours, and you can share the link anywhere." },
 ];
 

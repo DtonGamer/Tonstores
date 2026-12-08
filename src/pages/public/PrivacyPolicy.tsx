@@ -63,7 +63,7 @@ const PrivacyPolicy = () => {
               <ul className={`list-disc pl-6 ${textClasses.text} space-y-2`}>
                 <li>Personal identification information (Name, email address, phone number)</li>
                 <li>Business information</li>
-                <li>Subscription billing information, processed by Paystack (we do not store full card details)</li>
+                <li>Subscription and payment information, processed by Flutterwave (we do not store full card details)</li>
                 <li>Usage data and analytics</li>
               </ul>
             </section>

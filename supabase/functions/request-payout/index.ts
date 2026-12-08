@@ -1,229 +1,120 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { requireUser } from "../_shared/auth.ts";
 import {
-  jsonResponse,
-  handleCorsOptions,
-  createSupabaseClient,
   handleCommonError,
-  isDevelopmentMode
-} from '../_shared/utils.ts';
+  handleCorsOptions,
+  jsonResponse,
+} from "../_shared/utils.ts";
+import { transferLimitNaira, transferRoute } from "../_shared/flutterwave.ts";
+
+/**
+ * Seller-initiated payout (§15.11).
+ *
+ * 1. Derive the seller from the JWT — never from the body.
+ * 2. request_payout_atomic() reserves the balance and inserts the payouts row.
+ * 3. flutterwave-payout executes the transfer through the relay.
+ *
+ * The response never claims money moved: the transfer is final only when
+ * `transfer.completed` arrives.
+ */
+
+const ERROR_STATUS: Record<string, number> = {
+  payout_already_requested_today: 429,
+  payout_no_balance: 400,
+  payout_below_minimum: 400,
+  payout_above_transfer_limit: 422,
+  payout_no_bank_account: 409,
+  payout_seller_not_found: 404,
+};
 
 serve(async (req) => {
-  console.log("🚀 === REQUEST PAYOUT START ===");
-  
-  if (req.method === "OPTIONS") {
-    return handleCorsOptions();
+  if (req.method === "OPTIONS") return handleCorsOptions();
+  if (req.method !== "POST") return jsonResponse(405, { error: "Method Not Allowed" });
+
+  const auth = await requireUser(req);
+  if (!auth.ok) return jsonResponse(auth.status, { error: auth.error });
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !serviceKey) {
+    return jsonResponse(500, { error: "server_misconfigured" });
   }
 
-  if (req.method !== "POST") {
-    return jsonResponse(405, { error: "Method Not Allowed" });
+  // Fail closed before reserving anything. request_payout_atomic() creates the
+  // payouts row and holds the seller's balance, so without a route to Flutterwave
+  // (no relay host, or direct transfers disabled) the reserve would strand funds
+  // in a payout that can never execute.
+  if (!transferRoute()) {
+    return jsonResponse(503, {
+      error: "payouts_unavailable",
+      hint:
+        "Payouts are disabled until FLW_RELAY_URL and FLW_RELAY_SECRET are configured and the relay's IP is whitelisted. No balance was reserved.",
+    });
   }
 
-  let data;
-  try {
-    data = await req.json();
-    console.log("📦 Payout request received");
-  } catch (err) {
-    console.error("❌ Error parsing JSON body:", err);
-    return jsonResponse(400, { error: "Invalid JSON body" });
-  }
-
-  const devMode = data.dev_mode === true || Deno.env.get("DEV_MODE") === "true" || isDevelopmentMode();
-  const { userId } = data;
-
-  if (!userId) {
-    return jsonResponse(400, { error: "User ID is required" });
-  }
-
-  const supabase = createSupabaseClient();
-  if (!supabase) {
-    return jsonResponse(500, { error: "Supabase configuration is missing" });
-  }
+  const minAmountKobo = Number(Deno.env.get("FLW_MIN_PAYOUT_KOBO") ?? "10000");
+  const maxAmountKobo = transferLimitNaira() * 100;
 
   try {
-    // Get seller profile
-    console.log("🔍 Fetching seller profile...");
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('id, last_payout_at, paystack_subaccount_code')
-      .eq('id', userId)
-      .single();
-
-    if (profileError || !profile) {
-      console.error("❌ Profile not found:", profileError);
-      return jsonResponse(404, { error: "Profile not found" });
-    }
-
-    // Check if next working day has passed since last payout (T+1 schedule)
-    const lastPayoutAt = profile.last_payout_at ? new Date(profile.last_payout_at) : null;
-    const now = new Date();
-
-    // For T+1 (next working day) schedule, we need to check if at least one full day has passed
-    // and if the last payout wasn't made today (to allow daily payouts on working days)
-    let isEligibleForPayout = true;
-    if (lastPayoutAt) {
-      // Calculate difference in days
-      const timeDiff = now.getTime() - lastPayoutAt.getTime();
-      const daysDiff = timeDiff / (1000 * 60 * 60 * 24);
-
-      // Check if last payout was made today (same calendar day)
-      const lastPayoutDate = lastPayoutAt.getDate();
-      const lastPayoutMonth = lastPayoutAt.getMonth();
-      const lastPayoutYear = lastPayoutAt.getFullYear();
-
-      const currentDate = now.getDate();
-      const currentMonth = now.getMonth();
-      const currentYear = now.getFullYear();
-
-      // If last payout was made today, user needs to wait until tomorrow
-      if (lastPayoutDate === currentDate &&
-          lastPayoutMonth === currentMonth &&
-          lastPayoutYear === currentYear) {
-        isEligibleForPayout = false;
-      }
-    }
-
-    console.log("⏰ Days since last payout:", lastPayoutAt ? (now.getTime() - lastPayoutAt.getTime()) / (1000 * 60 * 60 * 24) : 'Never');
-
-    if (!isEligibleForPayout) {
-      const nextAvailable = new Date(now);
-      nextAvailable.setDate(now.getDate() + 1); // Next day
-      nextAvailable.setHours(0, 0, 0, 0); // Start of the day
-
-      console.log("⚠️ Payout requested too soon");
-      return jsonResponse(400, {
-        error: "Payout not available yet",
-        message: "Next payout available tomorrow. Paystack follows T+1 (next working day) schedule.",
-        nextAvailableAt: nextAvailable.toISOString()
-      });
-    }
-
-    // Get ledger balance
-    console.log("💰 Calculating available balance...");
-    const { data: ledgerEntries, error: ledgerError } = await supabase
-      .from('ledger_entries')
-      .select('type, amount')
-      .eq('seller_id', userId);
-
-    if (ledgerError) {
-      console.error("❌ Error fetching ledger:", ledgerError);
-      return jsonResponse(500, { error: "Failed to calculate balance" });
-    }
-
-    const credits = ledgerEntries
-      .filter(e => e.type === 'credit')
-      .reduce((sum, e) => sum + e.amount, 0);
-    
-    const debits = ledgerEntries
-      .filter(e => e.type === 'debit')
-      .reduce((sum, e) => sum + e.amount, 0);
-    
-    const availableBalance = credits - debits;
-
-    console.log("💵 Available balance:", availableBalance / 100);
-
-    if (availableBalance <= 0) {
-      return jsonResponse(400, {
-        error: "Insufficient balance",
-        message: "You don't have any funds available for payout",
-        availableBalance: 0
-      });
-    }
-
-    // Get bank account details
-    console.log("🏦 Fetching bank account...");
-    const { data: bankAccount, error: bankError } = await supabase
-      .from('payment_accounts')
-      .select('account_number, account_name, bank_code, bank_name')
-      .eq('profile_id', userId)
-      .single();
-
-    if (bankError || !bankAccount) {
-      console.error("❌ Bank account not found:", bankError);
-      return jsonResponse(404, { 
-        error: "Bank account not found",
-        message: "Please set up your bank account details first"
-      });
-    }
-
-    // Generate reference
-    const reference = `PAYOUT_${userId.substring(0, 8)}_${Date.now()}`;
-
-    console.log("💸 Initiating payout transfer...");
-
-    // Call the payout function
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-
-    if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-      return jsonResponse(500, { error: "Server configuration error" });
-    }
-
-    const payoutResponse = await fetch(`${SUPABASE_URL}/functions/v1/paystack-process-payout`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        amount: availableBalance,
-        destinationAccountNumber: bankAccount.account_number,
-        destinationBankCode: bankAccount.bank_code,
-        destinationAccountName: bankAccount.account_name,
-        reference: reference,
-        narration: `Payout to ${bankAccount.account_name}`,
-        userId: userId,
-        dev_mode: devMode
-      })
+    const { data: payout, error } = await auth.supabase.rpc("request_payout_atomic", {
+      p_seller_id: auth.user.id,
+      p_min_amount: Number.isFinite(minAmountKobo) ? minAmountKobo : 10000,
+      p_max_amount: maxAmountKobo,
     });
 
-    const payoutResult = await payoutResponse.json();
-
-    if (!payoutResponse.ok || !payoutResult.status) {
-      console.error("❌ Payout failed:", payoutResult);
-      return jsonResponse(payoutResponse.status, {
-        error: "Payout failed",
-        message: payoutResult.error || "Failed to process payout",
-        details: payoutResult
+    if (error || !payout) {
+      const reason = String(error?.message ?? "payout_request_failed");
+      const known = Object.keys(ERROR_STATUS).find((key) => reason.includes(key));
+      console.error("request_payout_atomic failed:", reason);
+      return jsonResponse(known ? ERROR_STATUS[known] : 400, {
+        error: known ?? "payout_request_failed",
+        message: reason,
       });
     }
 
-    console.log("✅ Payout initiated successfully");
+    const payoutResponse = await fetch(`${supabaseUrl}/functions/v1/flutterwave-payout`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ payoutId: payout.id }),
+    });
 
-    // Update last_payout_at and next_payout_available_at
-    // For T+1 schedule, next payout is available tomorrow (next working day)
-    const nextPayoutAvailable = new Date(now);
-    nextPayoutAvailable.setDate(now.getDate() + 1); // Next day
-    nextPayoutAvailable.setHours(0, 0, 0, 0); // Start of the day
+    const payoutResult = await payoutResponse.json().catch(() => null);
 
-    await supabase
-      .from('profiles')
-      .update({
-        last_payout_at: now.toISOString(),
-        next_payout_available_at: nextPayoutAvailable.toISOString()
-      })
-      .eq('id', userId);
-
-    console.log("🎉 === REQUEST PAYOUT SUCCESS ===");
+    if (!payoutResponse.ok || payoutResult?.status !== "success") {
+      // The payouts row stays pending so an admin can retry the same reference;
+      // nothing was debited (the ledger debit is written by transfer.completed).
+      return jsonResponse(payoutResponse.status === 200 ? 502 : payoutResponse.status, {
+        error: payoutResult?.error ?? "payout_transfer_failed",
+        payout: {
+          id: payout.id,
+          reference: payout.reference,
+          status: "pending",
+        },
+      });
+    }
 
     return jsonResponse(200, {
-      status: true,
-      message: "Payout requested successfully. Funds will be transferred according to Paystack's T+1 (next working day) schedule.",
+      status: "success",
+      message: "Payout requested",
       data: {
-        amount: availableBalance,
-        reference: reference,
-        transferCode: payoutResult.data.transferCode,
-        nextPayoutAvailable: nextPayoutAvailable.toISOString(),
-        bankAccount: {
-          accountName: bankAccount.account_name,
-          accountNumber: bankAccount.account_number,
-          bankName: bankAccount.bank_name
-        }
-      }
+        payout_id: payout.id,
+        reference: payout.reference,
+        amount: payout.amount,
+        status: payoutResult.data.payout_status,
+        transfer_id: payoutResult.data.transfer_id,
+        requires_approval: payoutResult.data.requires_approval,
+        next_payout_available_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        bank_account: {
+          account_name: payout.account_name,
+          account_number: payout.account_number,
+          bank_name: payout.bank_name,
+        },
+      },
     });
-
   } catch (error) {
-    console.error("❌ === REQUEST PAYOUT FAILED ===");
-    console.error("❌ Error:", error);
-    return handleCommonError(error, "Request payout processing");
+    return handleCommonError(error, "request-payout");
   }
 });

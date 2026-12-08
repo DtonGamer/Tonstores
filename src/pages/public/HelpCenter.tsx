@@ -52,7 +52,7 @@ const faqs = [
       },
       {
         question: "Is my customers' payment safe?",
-        answer: "Yes. Customers pay through secure Paystack checkout, and payment is held until they confirm delivery."
+        answer: "Yes. Customers pay through secure Flutterwave checkout, and payment is held until they confirm delivery."
       }
     ]
   },
@@ -78,7 +78,7 @@ const faqs = [
     questions: [
       {
         question: "How do I get paid?",
-        answer: "Customers pay at checkout through Paystack. Payment is held securely until the buyer confirms delivery, then released to you."
+        answer: "Customers pay at checkout through Flutterwave. Payment is held securely until the buyer confirms delivery, then released to you."
       },
       {
         question: "Do I need a merchant account from a bank?",

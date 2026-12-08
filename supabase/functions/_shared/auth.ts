@@ -12,6 +12,19 @@ export type AuthResult =
  * Derives the caller from the JWT in the Authorization header.
  * Never reads a user id from the request body.
  */
+/**
+ * For internal function-to-function calls (payout execution, wallet sweep).
+ * The caller must present the service role key and nothing else is trusted from
+ * the body: the function reads the payout row, not a client-supplied amount.
+ */
+export function requireServiceRole(req: Request): boolean {
+  const expected = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const header = req.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  if (!expected || !match) return false;
+  return match[1] === expected;
+}
+
 export async function requireUser(req: Request): Promise<AuthResult> {
   const supabase = createSupabaseClient();
   if (!supabase) return { ok: false, status: 500, error: "server_misconfigured" };

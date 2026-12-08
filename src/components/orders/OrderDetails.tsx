@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { ArrowLeft, Loader2, Share2 } from "lucide-react";
+import { useProfile } from "@/hooks/useProfile";
 import { 
   Select,
   SelectContent,
@@ -70,9 +71,12 @@ const OrderDetails = ({ order, onClose, onStatusUpdate }: OrderDetailsProps) => 
   const [items, setItems] = useState<OrderItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState(order.status);
-  const [paymentStatus, setPaymentStatus] = useState(order.payment_status || "pending");
   const [escrowStatus, setEscrowStatus] = useState(order.escrow_status || "held");
+  const paymentStatus = order.payment_status || "pending";
   const [updating, setUpdating] = useState(false);
+  // Only admins may release: release_escrow() accepts the buyer or an admin and
+  // rejects the catalog owner, so offering this to a seller is a dead button.
+  const { isAdmin } = useProfile();
   
   useEffect(() => {
     const fetchOrderItems = async () => {
@@ -138,41 +142,22 @@ const OrderDetails = ({ order, onClose, onStatusUpdate }: OrderDetailsProps) => 
     }
   };
 
-  const handlePaymentStatusChange = async (newPaymentStatus: string) => {
+  const handleRelease = async () => {
     try {
       setUpdating(true);
-      await onStatusUpdate(order.id, status, newPaymentStatus, undefined); // Don't change escrow status when only changing payment status
-      setPaymentStatus(newPaymentStatus);
+      // Server function: marks delivered/released and credits the seller ledger once.
+      await onStatusUpdate(order.id, "delivered", undefined, "released");
+      setStatus("delivered");
+      setEscrowStatus("released");
 
       toast({
-        title: "Payment status updated",
-        description: `Payment status has been changed to ${newPaymentStatus}.`,
+        title: "Escrow released",
+        description: "The seller ledger has been credited for this order.",
       });
     } catch (error) {
       toast({
-        title: "Update failed",
-        description: "Failed to update payment status.",
-        variant: "destructive",
-      });
-    } finally {
-      setUpdating(false);
-    }
-  };
-
-  const handleEscrowStatusChange = async (newEscrowStatus: string) => {
-    try {
-      setUpdating(true);
-      await onStatusUpdate(order.id, status, undefined, newEscrowStatus); // Don't change order/payment status when only changing escrow status
-      setEscrowStatus(newEscrowStatus);
-
-      toast({
-        title: "Escrow status updated",
-        description: `Escrow status has been changed to ${newEscrowStatus}.`,
-      });
-    } catch (error) {
-      toast({
-        title: "Update failed",
-        description: "Failed to update escrow status.",
+        title: "Release failed",
+        description: error instanceof Error ? error.message : "Failed to release escrow.",
         variant: "destructive",
       });
     } finally {
@@ -276,7 +261,6 @@ const OrderDetails = ({ order, onClose, onStatusUpdate }: OrderDetailsProps) => 
                         <SelectItem value="pending">Pending</SelectItem>
                         <SelectItem value="processing">Processing</SelectItem>
                         <SelectItem value="shipped">Shipped</SelectItem>
-                        <SelectItem value="delivered">Delivered</SelectItem>
                         <SelectItem value="cancelled">Cancelled</SelectItem>
                       </SelectContent>
                     </Select>
@@ -287,44 +271,27 @@ const OrderDetails = ({ order, onClose, onStatusUpdate }: OrderDetailsProps) => 
 
                 <div>
                   <p className="text-sm text-gray-500 mb-1">Payment Status</p>
-                  <div className="flex items-center gap-3">
-                    <Select
-                      value={paymentStatus}
-                      onValueChange={handlePaymentStatusChange}
-                      disabled={updating}
-                    >
-                      <SelectTrigger className="w-full md:w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="pending">Pending</SelectItem>
-                        <SelectItem value="paid">Paid</SelectItem>
-                        <SelectItem value="failed">Failed</SelectItem>
-                        <SelectItem value="cancelled">Cancelled</SelectItem>
-                        <SelectItem value="refunded">Refunded</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <Badge variant="outline" className="capitalize">{paymentStatus}</Badge>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Set by the payment provider; it cannot be edited here.
+                  </p>
                 </div>
 
                 <div>
                   <p className="text-sm text-gray-500 mb-1">Escrow Status</p>
                   <div className="flex items-center gap-3">
-                    <Select
-                      value={escrowStatus}
-                      onValueChange={handleEscrowStatusChange}
-                      disabled={updating}
-                    >
-                      <SelectTrigger className="w-full md:w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="held">Held</SelectItem>
-                        <SelectItem value="released">Released</SelectItem>
-                        <SelectItem value="refunded">Refunded</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Badge variant="outline" className="capitalize">{escrowStatus}</Badge>
+                    {isAdmin && escrowStatus === "held" && paymentStatus === "paid" && (
+                      <Button size="sm" onClick={handleRelease} disabled={updating}>
+                        Release to seller
+                      </Button>
+                    )}
                   </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {isAdmin
+                      ? "Releasing marks the order delivered and credits the seller ledger once."
+                      : "Funds are released when the buyer confirms delivery."}
+                  </p>
                 </div>
               </div>
               

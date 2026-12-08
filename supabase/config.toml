@@ -90,15 +90,10 @@ openai_api_key = "env(OPENAI_API_KEY)"
 
 # Email testing server. Emails sent with the local dev setup are not actually sent - rather, they
 # are monitored, and you can view the emails that would have been sent from the web interface.
-[inbucket]
+[local_smtp]
 enabled = true
-# Port to use for the email testing server web interface.
+# Port to use for the local email testing server (Mailpit) web interface.
 port = 54324
-# Uncomment to expose additional ports for testing user applications that send emails.
-# smtp_port = 54325
-# pop3_port = 54326
-# admin_email = "admin@email.com"
-# sender_name = "Admin"
 
 [storage]
 enabled = true
@@ -383,3 +378,7 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 
 [functions.create-order]
 verify_jwt = true
+
+# Flutterwave calls this endpoint directly; it authenticates with verif-hash.
+[functions.flutterwave-webhook]
+verify_jwt = false

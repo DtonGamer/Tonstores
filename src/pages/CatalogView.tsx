@@ -50,7 +50,7 @@ const CatalogView = () => {
   const [sellerProfile, setSellerProfile] = useState<any>(null);
   const [adminProfile, setAdminProfile] = useState<any>(null);
 
-  // Buyer returning from Paystack's hosted page via its Cancel link: ?payment_cancelled=1&order=<id>
+  // Buyer returning from Flutterwave's hosted page via its Cancel link: ?payment_cancelled=1&order=<id>
   const cancelledOrderId = useMemo(() => {
     const params = new URLSearchParams(location.search);
     return params.get("payment_cancelled") === "1" ? params.get("order") : null;
@@ -80,11 +80,13 @@ const CatalogView = () => {
 
   const fetchSellerProfile = useCallback(async (userId: string) => {
     try {
-      const { data, error } = await supabase
-        .from("profiles")
+      // Seller contact fields come from the catalog-safe view; the profiles table
+      // no longer exposes other users' rows (migration 20261201002000).
+      const { data, error } = await (supabase as any)
+        .from("public_seller_profiles")
         .select("*")
         .eq("id", userId)
-        .single();
+        .maybeSingle();
         
       if (error) return null;
       return data;
@@ -116,13 +118,13 @@ const CatalogView = () => {
     fetchAdminProfileData();
   }, []);
 
-  // Ask the server to confirm with Paystack and mark the order cancelled (once)
+  // Ask the server to confirm with Flutterwave and mark the order cancelled (once)
   const reconciledOrderRef = useRef<string | null>(null);
   useEffect(() => {
     if (!cancelledOrderId || reconciledOrderRef.current === cancelledOrderId) return;
     reconciledOrderRef.current = cancelledOrderId;
     supabase.functions
-      .invoke("paystack-reconcile-order", { body: { orderId: cancelledOrderId, cancelled: true } })
+      .invoke("flutterwave-reconcile-order", { body: { orderId: cancelledOrderId, cancelled: true } })
       .then(({ error }) => {
         if (error) console.error("Failed to reconcile cancelled order:", error);
       });

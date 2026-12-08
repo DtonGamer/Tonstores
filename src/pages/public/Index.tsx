@@ -22,7 +22,7 @@ const plans = [
 ];
 
 const faqs = [
-  { q: "How do I get paid?", a: "Customers pay at checkout through Paystack. Payment is held securely until the buyer confirms delivery, then released to you." },
+  { q: "How do I get paid?", a: "Customers pay at checkout through Flutterwave. Payment is held securely until the buyer confirms delivery, then released to you." },
   { q: "Do I need a business bank account?", a: "No. You don't need a bank merchant account to get started." },
   { q: "Can I leave and take my data?", a: "Yes. Export your customers, products and orders anytime." },
 ];

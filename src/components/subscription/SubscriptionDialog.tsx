@@ -1,15 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { PricingPlan } from "@/hooks/usePricingPlans";
-import { useSubscription } from "@/hooks/useSubscription";
 import useAuth from "@/contexts/AuthContext";
-import { createPaystackConfig } from "@/services/PaystackPayment";
-import { unifiedPaystackService } from "@/services/UnifiedPaystackService";
+import { flutterwaveService } from "@/services/FlutterwaveService";
 import { toast } from "sonner";
 import { Loader2, Check, X, MessageCircle, Shield, Zap, TrendingUp, CreditCard, ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -30,71 +27,7 @@ export function SubscriptionDialog({
 }: SubscriptionDialogProps) {
   const [isProcessing, setIsProcessing] = useState(false);
   const { user } = useAuth();
-  const { createSubscription, updateSubscription } = useSubscription();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [paystackConfig, setPaystackConfig] = useState<any>(null);
-  const [configLoading, setConfigLoading] = useState(true);
-
-  const handlePaymentSuccess = useCallback(async (transactionId: string) => {
-    try {
-      setIsProcessing(true);
-
-      const subscription = await createSubscription(plan.id);
-
-      const now = new Date();
-      const periodEnd = new Date(now);
-      periodEnd.setDate(periodEnd.getDate() + (billingCycle === "monthly" ? 30 : 365));
-
-      await updateSubscription({
-        status: "active",
-        payment_provider: "paystack",
-        payment_provider_subscription_id: transactionId,
-        current_period_start: now.toISOString(),
-        current_period_end: periodEnd.toISOString(),
-      });
-
-      await queryClient.invalidateQueries({ queryKey: ["subscription", user?.id] });
-
-      toast.success("🎉 Subscription activated! Your account has been upgraded.");
-      onClose();
-
-      setTimeout(() => {
-        window.location.reload();
-      }, 1500);
-    } catch (error: any) {
-      console.error("Error processing subscription:", error);
-      toast.error(error.message || "Failed to process subscription. Please try again or contact support.");
-    } finally {
-      setIsProcessing(false);
-    }
-  }, [createSubscription, plan.id, billingCycle, updateSubscription, queryClient, user?.id, onClose]);
-
-  useEffect(() => {
-    const loadPaystackConfig = async () => {
-      if (!isOpen || !user || !plan) return;
-
-      try {
-        setConfigLoading(true);
-        const config = await createPaystackConfig({
-          plan,
-          user,
-          billingCycle,
-          onSuccess: handlePaymentSuccess,
-          onClose,
-        });
-        setPaystackConfig(config);
-      } catch (error: any) {
-        console.error("Error creating Paystack config:", error);
-        toast.error(error.message || "Payment configuration failed. Please try again.");
-        onClose();
-      } finally {
-        setConfigLoading(false);
-      }
-    };
-
-    loadPaystackConfig();
-  }, [isOpen, plan, user, billingCycle, handlePaymentSuccess]);
 
   const handleFreePlanSignup = () => {
     navigate("/auth/signup");
@@ -307,56 +240,24 @@ export function SubscriptionDialog({
     return null;
   }
 
-  const initiatePaystackPayment = async () => {
-    if (!paystackConfig) return;
+  const initiateFlutterwavePayment = async () => {
+    if (!plan) return;
 
     try {
-      const paystackTransactionData = {
-        amount: paystackConfig.amount,
-        email: paystackConfig.customerEmail,
-        currency: paystackConfig.currency,
-        reference: paystackConfig.reference,
-        callbackUrl: paystackConfig.callbackUrl,
-        metadata: paystackConfig.metadata,
-        dev_mode: false
-      };
+      setIsProcessing(true);
 
-      const transactionData = await unifiedPaystackService.initializeTransaction(paystackTransactionData);
+      // The server prices the plan and opens the hosted checkout; the plan is
+      // activated by flutterwave-webhook once the charge is verified, never here.
+      const result = await flutterwaveService.createSubscriptionCheckout(plan.id, billingCycle);
+      const link = result?.data?.link;
 
-      if (transactionData.status && (transactionData.data?.authorization_url || transactionData.data?.authorizationUrl)) {
-        const authUrl = transactionData.data?.authorizationUrl || transactionData.data?.authorization_url;
-        window.location.href = authUrl;
-      } else if (transactionData.status && transactionData.data?.access_code) {
-        const PaystackPop = (window as any).PaystackPop;
-        if (!PaystackPop) {
-          console.error("Paystack script not loaded");
-          toast.error("Payment system is not ready, please try again");
-          return;
-        }
+      if (!link) throw new Error(result?.error || "Failed to get checkout link");
 
-        const handler = PaystackPop.setup({
-          key: paystackConfig.publicKey,
-          email: paystackConfig.customerEmail,
-          amount: paystackConfig.amount,
-          currency: paystackConfig.currency,
-          ref: paystackConfig.reference,
-          metadata: paystackConfig.metadata,
-          channels: ['card', 'bank', 'ussd'],
-          onSuccess: (transaction: any) => {
-            handlePaymentSuccess(transaction.reference);
-          },
-          onClose: () => {
-            console.log("Payment window closed by user");
-          },
-        });
-
-        handler.openIframe();
-      } else {
-        throw new Error(transactionData.message || 'Failed to get checkout URL from Paystack');
-      }
+      window.location.href = link;
     } catch (error: any) {
-      console.error("Failed to initialize Paystack transaction:", error);
+      console.error("Failed to initialize subscription checkout:", error);
       toast.error("Payment initialization failed: " + (error.message || "Unknown error"));
+      setIsProcessing(false);
     }
   };
 
@@ -458,7 +359,7 @@ export function SubscriptionDialog({
             <div className="flex items-center justify-center gap-2 p-2.5 bg-blue-50 rounded-lg">
               <Shield className="h-3.5 w-3.5 text-blue-600" />
               <span className="text-xs font-medium text-blue-700">
-                Secure payment via Paystack
+                Secure payment via Flutterwave
               </span>
             </div>
           </div>
@@ -466,19 +367,18 @@ export function SubscriptionDialog({
 
         {/* Footer */}
         <div className="p-4 sm:p-6 border-t flex-shrink-0 space-y-3">
-          {isProcessing || configLoading ? (
+          {isProcessing ? (
             <Button 
               disabled 
               className="w-full h-11 text-base font-semibold bg-Tonstores-green"
             >
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              {isProcessing ? "Processing..." : "Loading..."}
+              Processing...
             </Button>
           ) : (
             <>
               <Button
-                onClick={initiatePaystackPayment}
-                disabled={!paystackConfig}
+                onClick={initiateFlutterwavePayment}
                 className="w-full bg-Tonstores-green text-white hover:bg-Tonstores-green/90 h-11 text-base font-semibold"
               >
                 <CreditCard className="mr-2 h-4 w-4" />

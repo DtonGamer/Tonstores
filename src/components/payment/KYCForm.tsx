@@ -11,10 +11,8 @@ import { useToast } from '@/components/ui/use-toast';
 import { FriendlyError } from '@/components/ui/FriendlyError';
 import { useProfile } from '@/hooks/useProfile';
 import { Loader2, CheckCircle, Clock, XCircle } from "lucide-react";
-import { supabase } from '@/integrations/supabase/client';
-import { unifiedPaystackService } from '@/services/UnifiedPaystackService';
+import { flutterwaveService } from '@/services/FlutterwaveService';
 import { useEventTracker } from '@/hooks/useEventTracker';
-import { paymentConfig } from '@/lib/config';
 import { safeTrack } from '@/utils/errorHandling';
 import { Badge } from '@/components/ui/badge';
 
@@ -31,11 +29,6 @@ const formSchema = z.object({
     .length(10, "Account number must be 10 digits")
     .regex(/^\d+$/, "Account number must contain only digits"),
   accountName: z.string().min(2, "Please enter the account holder name"),
-  idType: z.literal("BVN"),
-  idNumber: z
-    .string()
-    .length(11, "BVN must be 11 digits")
-    .regex(/^\d+$/, "BVN must contain only digits")
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -92,7 +85,7 @@ export default function KYCForm() {
   const [isLoadingBanks, setIsLoadingBanks] = useState(true);
   const [isVerifyingAccount, setIsVerifyingAccount] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { profile, updateProfile, loading: profileLoading } = useProfile();
+  const { profile, loading: profileLoading } = useProfile();
   const { trackKYCEvent, trackFormSubmit, trackError } = useEventTracker();
 
   const form = useForm<FormValues>({
@@ -101,8 +94,6 @@ export default function KYCForm() {
       bankName: "",
       accountNumber: "",
       accountName: "",
-      idType: "BVN",
-      idNumber: ""
     }
   });
 
@@ -142,8 +133,8 @@ export default function KYCForm() {
       }
 
       // Fetch from API
-      const data = await unifiedPaystackService.getBanks();
-      
+      const data = await flutterwaveService.getBanks();
+
       if (data?.data && Array.isArray(data.data)) {
         const mappedBanks = data.data.map((bank: any, index: number) => ({
           id: String(index + 1),
@@ -198,12 +189,12 @@ export default function KYCForm() {
 
     setIsVerifyingAccount(true);
     try {
-      const result = await unifiedPaystackService.verifyAccount({
+      const result = await flutterwaveService.resolveAccount({
         account_number: accountNumber,
-        bank_code: bankCode
+        bank_code: bankCode,
       });
 
-      const accountName = result?.data?.account_name || result?.data?.accountName;
+      const accountName = result?.data?.account_name;
 
       if (accountName) {
         form.setValue("accountName", accountName);
@@ -230,39 +221,6 @@ export default function KYCForm() {
     }
   };
 
-  const savePaymentAccount = async (values: FormValues) => {
-    try {
-      const { data: existingAccount } = await supabase
-        .from('payment_accounts')
-        .select('id')
-        .eq('profile_id', profile!.id)
-        .maybeSingle();
-
-      const accountData = {
-        profile_id: profile!.id,
-        account_name: values.accountName,
-        account_number: values.accountNumber,
-        bank_name: banks.find(b => b.code === values.bankName)?.name || 'Unknown Bank',
-        bank_code: values.bankName,
-        ...(existingAccount ? { updated_at: new Date().toISOString() } : { created_at: new Date().toISOString() })
-      };
-
-      if (existingAccount) {
-        await supabase
-          .from('payment_accounts')
-          .update(accountData)
-          .eq('id', existingAccount.id);
-      } else {
-        await supabase
-          .from('payment_accounts')
-          .insert(accountData);
-      }
-    } catch (error) {
-      console.error('Error saving payment account:', error);
-      // Don't throw - this is a non-critical operation
-    }
-  };
-
   const onSubmit = async (values: FormValues) => {
     if (!profile?.id) {
       setError("You need to be logged in to complete KYC verification.");
@@ -274,86 +232,30 @@ export default function KYCForm() {
       bankCode: values.bankName,
       hasAccountNumber: !!values.accountNumber,
       hasAccountName: !!values.accountName,
-      hasIdNumber: !!values.idNumber
     }, 'KYCForm');
 
     setIsSubmitting(true);
     setError(null);
 
     try {
-      // Step 1: Create Paystack subaccount
-      const subaccountResult = await unifiedPaystackService.createSubaccount({
-        userId: profile.id,
-        business_name: profile.business_name,
+      // Resolve the account with Flutterwave and let the server store it. The
+      // browser no longer writes payment_accounts or profiles.kyc_* itself.
+      const result = await flutterwaveService.verifySeller({
         account_number: values.accountNumber,
         bank_code: values.bankName,
-        percentage_charge: profile.paystack_percentage_charge || (paymentConfig.paystack.percentageFee * 100),
-        contact_email: profile.email_support || profile.contact_email || "",
-        contact_name: values.accountName,
-        contact_phone: profile.phone_number || "00000000000",
-        bvn: values.idNumber
+        bank_name: banks.find(b => b.code === values.bankName)?.name,
       });
 
-      if (!subaccountResult?.status && !subaccountResult?.success) {
-        throw new Error(subaccountResult?.message || 'Failed to create payment account');
+      if (result?.status !== 'success' || !result?.data?.kyc_verified) {
+        throw new Error(result?.error || result?.message || 'Failed to verify your bank account');
       }
 
-      const subaccountCode = 
-        subaccountResult.subaccount_code || 
-        subaccountResult.data?.subaccount_code || 
-        subaccountResult.data?.subaccount?.subaccount_code;
+      const resolvedName = result.data.account_name as string;
+      if (resolvedName) form.setValue("accountName", resolvedName);
 
-      if (!subaccountCode) {
-        throw new Error('No subaccount code received from payment provider');
-      }
-
-      // Step 2: Update profile with subaccount
-      await updateProfile({
-        // @ts-ignore
-        paystack_subaccount_code: subaccountCode,
-        paystack_bvn: values.idNumber,
-        paystack_kyc_status: 'pending',
-        paystack_kyc_submitted_at: new Date().toISOString(),
-        kyc_verified: false,
-        kyc_verified_at: null
-      });
-
-      // Step 3: Attempt customer verification
-      try {
-        const verificationResult = await unifiedPaystackService.customerVerification({
-          userId: profile.id,
-          firstName: profile.business_name,
-          lastName: 'Merchant',
-          email: profile.email_support || profile.contact_email || "unknown@example.com",
-          phoneNumber: profile.phone_number || "+2348000000000",
-          bvn: values.idNumber
-        });
-
-        const isVerified = 
-          verificationResult?.status === true ||
-          verificationResult?.success === true ||
-          verificationResult?.data?.verification_status === 'initiated';
-
-        await updateProfile({
-          // @ts-ignore
-          paystack_kyc_status: isVerified ? 'verified' : 'pending',
-          kyc_verified: isVerified,
-          kyc_verified_at: isVerified ? new Date().toISOString() : null
-        });
-      } catch (verificationError) {
-        console.error("Customer verification error:", verificationError);
-        // Continue - subaccount is created, verification can be done later
-      }
-
-      // Step 4: Save payment account details
-      await savePaymentAccount(values);
-
-      // Step 5: Track success
       trackKYCEvent('kyc_submitted', {
         profile_id: profile.id,
-        subaccount_code: subaccountCode,
         success: true,
-        bvn_provided: !!values.idNumber
       });
 
       toast({
@@ -388,10 +290,10 @@ export default function KYCForm() {
     );
   }
 
-  const kycStatus = profile?.paystack_kyc_status as keyof typeof KYC_STATUS_CONFIG | undefined;
-  const statusConfig = kycStatus ? KYC_STATUS_CONFIG[kycStatus] : null;
-  const StatusIcon = statusConfig?.icon;
-  const isVerified = profile?.kyc_verified && kycStatus === 'verified';
+  const isVerified = profile?.kyc_verified === true;
+  const kycStatus = isVerified ? 'verified' : 'pending';
+  const statusConfig = KYC_STATUS_CONFIG[kycStatus];
+  const StatusIcon = statusConfig.icon;
 
   return (
     <Card className="w-full">
@@ -405,9 +307,9 @@ export default function KYCForm() {
             </Badge>
           )}
         </div>
-        {profile?.paystack_kyc_submitted_at && (
+        {profile?.kyc_verified_at && (
           <p className="text-xs text-gray-500 mt-2">
-            Submitted: {new Date(profile.paystack_kyc_submitted_at).toLocaleDateString('en-NG', {
+            Verified: {new Date(profile.kyc_verified_at).toLocaleDateString('en-NG', {
               year: 'numeric',
               month: 'long',
               day: 'numeric'
@@ -500,29 +402,6 @@ export default function KYCForm() {
                     />
                   </FormControl>
                   <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="idNumber"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>BVN (Bank Verification Number)</FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      placeholder="12345678901"
-                      maxLength={11}
-                      inputMode="numeric"
-                      disabled={isVerified}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                  <p className="text-xs text-gray-500 mt-1">
-                    Your BVN is required for payment processing verification
-                  </p>
                 </FormItem>
               )}
             />

@@ -223,59 +223,12 @@ export const useOrders = () => {
     }
   }, []);
   
-  /**
-   * Updates the status of an order with security checks
-   *
-   * @param orderId - The ID of the order to update
-   * @param status - The new order status
-   * @param paymentStatus - Optional new payment status
-   * @param escrowStatus - Optional new escrow status
-   * @returns A promise that resolves to true if the update was successful
-   */
-  const updateOrderStatus = async (orderId: string, status: string, paymentStatus?: string, escrowStatus?: string) => {
-    try {
-      setIsLoading(true);
+    // Order state is server-owned: payment_status is written by the Flutterwave
+  // webhook / verify-payment, and escrow release goes through
+  // EscrowService (public.release_escrow). There is deliberately no client
+  // order-status writer here.
 
-      // Get current user session
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
 
-      if (sessionError) {
-        console.error('Error getting session:', sessionError);
-        throw new Error('Authentication error');
-      }
-
-      const currentUserId = sessionData.session?.user?.id;
-
-      if (!currentUserId) {
-        throw new Error('User not authenticated');
-      }
-
-      // Update the order status - Supabase RLS will handle permissions
-      const { error: updateError } = await supabase
-        .from("orders")
-        .update({
-          status,
-          ...(paymentStatus && { payment_status: paymentStatus }),
-          ...(escrowStatus && { escrow_status: escrowStatus }),
-          updated_at: new Date().toISOString()
-        })
-        .eq("id", orderId)
-        .eq("user_id", currentUserId); // Ensure user can only update their own orders
-
-      if (updateError) throw updateError;
-
-      return true;
-    } catch (error: any) {
-      toast({
-        title: "Error updating order",
-        description: error.message,
-        variant: "destructive",
-      });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
   
   // Helper function to check if a user is the seller of a catalog
   const isSellerOfCatalog = async (userId: string, catalogId: string): Promise<boolean> => {
@@ -297,7 +250,6 @@ export const useOrders = () => {
     createOrder,
     getUserOrders,
     getOrderDetails,
-    updateOrderStatus,
     isLoading
   };
 };
