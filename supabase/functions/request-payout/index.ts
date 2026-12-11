@@ -5,7 +5,11 @@ import {
   handleCorsOptions,
   jsonResponse,
 } from "../_shared/utils.ts";
-import { transferLimitNaira, transferRoute } from "../_shared/flutterwave.ts";
+import {
+  transferFeeKobo,
+  transferLimitNaira,
+  transferRoute,
+} from "../_shared/flutterwave.ts";
 
 /**
  * Seller-initiated payout (§15.11).
@@ -56,10 +60,18 @@ serve(async (req) => {
   const maxAmountKobo = transferLimitNaira() * 100;
 
   try {
+    // The fee only matters when the PSA funds the payout (Flutterwave takes it
+    // from the PSA), but request_payout_atomic needs it up front to decide.
+    const { data: balance } = await auth.supabase.rpc("seller_available_balance", {
+      p_seller_id: auth.user.id,
+    });
+    const feeKobo = transferFeeKobo(Number(balance ?? 0));
+
     const { data: payout, error } = await auth.supabase.rpc("request_payout_atomic", {
       p_seller_id: auth.user.id,
       p_min_amount: Number.isFinite(minAmountKobo) ? minAmountKobo : 10000,
       p_max_amount: maxAmountKobo,
+      p_fee_kobo: feeKobo,
     });
 
     if (error || !payout) {
@@ -103,6 +115,8 @@ serve(async (req) => {
         payout_id: payout.id,
         reference: payout.reference,
         amount: payout.amount,
+        fee: payout.fee,
+        net_amount: payout.net_amount,
         status: payoutResult.data.payout_status,
         transfer_id: payoutResult.data.transfer_id,
         requires_approval: payoutResult.data.requires_approval,

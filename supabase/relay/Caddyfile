@@ -1,0 +1,10 @@
+# Replace with the relay's DNS name. Caddy obtains and renews the certificate.
+flw-relay.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787
+
+	# No request bodies or headers in the access log.
+	log {
+		output discard
+	}
+}

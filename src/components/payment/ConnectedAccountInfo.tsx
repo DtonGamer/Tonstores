@@ -130,9 +130,14 @@ export default function ConnectedAccountInfo({ profile }: ConnectedAccountInfoPr
     try {
       const result = await flutterwaveService.requestPayout();
       
+      const credited = result.data.net_amount ?? result.data.amount;
+      const fee = result.data.fee ?? 0;
+
       toast({
         title: "Payout Successful!",
-        description: `₦${(result.data.amount / 100).toFixed(2)} transferred to your bank account.`,
+        description:
+          `₦${(credited / 100).toFixed(2)} transferred to your bank account` +
+          (fee > 0 ? ` (₦${(fee / 100).toFixed(2)} transfer fee).` : "."),
       });
       
       // Refresh balance

@@ -262,11 +262,14 @@ Rules enforced in code:
 - Payouts cannot exceed the available ledger balance; a reservation is made before the transfer is attempted.
 - If the relay is unreachable, payouts fail closed instead of moving no money silently.
 
-Relay contract (any host will do, e.g. a small VPS or Cloudflare Worker):
+Relay contract (`supabase/relay/server.ts`, any host with a static IP):
 
-- `GET /health` → `200` with no auth.
-- `POST /v3/transfers` → forwards the body to Flutterwave using the server's `FLW_SECRET_KEY`; requires `X-Relay-Secret`.
+- `GET /health` → `200 ok`, no auth.
+- `POST /v3/transfers` and `GET /v3/transfers/:id` only, both requiring `X-Relay-Secret`; every other path is `404`.
+- Forwards the caller's `Authorization` header and body to `api.flutterwave.com` verbatim; stores and logs nothing.
 - Whitelist the relay's static IP on the Flutterwave dashboard.
+
+A ready deployment bundle lives in `supabase/relay/deploy/`: `flw-relay.service`, `flw-relay.env.example`, an idempotent `install.sh`, and a copy-paste runbook (`deploy/README.md`).
 
 ---
 

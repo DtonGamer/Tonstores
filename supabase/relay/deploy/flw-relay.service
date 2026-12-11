@@ -1,0 +1,23 @@
+[Unit]
+Description=Flutterwave transfer relay
+Documentation=https://github.com/ (see supabase/relay/README.md)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/root/.deno/bin/deno run --allow-net --allow-env /opt/flw-relay/server.ts
+EnvironmentFile=/etc/flw-relay.env
+Restart=always
+RestartSec=2
+# Deno needs no writable working directory; keep it somewhere inert.
+WorkingDirectory=/opt/flw-relay
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/flw-relay
+
+[Install]
+WantedBy=multi-user.target

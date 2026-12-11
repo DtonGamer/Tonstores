@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -32,6 +32,31 @@ const formSchema = z.object({
 });
 
 type FormValues = z.infer<typeof formSchema>;
+
+/** The edge function answers with JSON; surface its reason instead of "enter manually". */
+function describeFunctionError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  const start = raw.indexOf("{");
+  if (start !== -1) {
+    try {
+      const body = JSON.parse(raw.slice(start));
+      const reason = String(body?.message || body?.error || "");
+      if (reason === "account_resolution_failed") {
+        return "Flutterwave could not resolve this account. Check the bank and the 10-digit account number.";
+      }
+      if (reason === "invalid_account_number") {
+        return "Account number must be 10 digits.";
+      }
+      if (reason === "invalid_bank_code") {
+        return "Select your bank again.";
+      }
+      if (reason) return reason;
+    } catch {
+      // Fall through to the raw message.
+    }
+  }
+  return raw || "Could not verify your account. Please try again.";
+}
 
 const FALLBACK_BANKS: Bank[] = [
   { id: "1", code: "044", name: "Access Bank" },
@@ -85,7 +110,8 @@ export default function KYCForm() {
   const [isLoadingBanks, setIsLoadingBanks] = useState(true);
   const [isVerifyingAccount, setIsVerifyingAccount] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { profile, loading: profileLoading } = useProfile();
+  const { profile, loading: profileLoading, refreshProfile } = useProfile();
+  const lastAutoAttempt = useRef<string>("");
   const { trackKYCEvent, trackFormSubmit, trackError } = useEventTracker();
 
   const form = useForm<FormValues>({
@@ -118,6 +144,9 @@ export default function KYCForm() {
   // Auto-verify account when bank and account number are entered
   useEffect(() => {
     if (bankCode && accountNumber?.length === 10) {
+      const attempt = `${bankCode}:${accountNumber}`;
+      if (lastAutoAttempt.current === attempt) return;
+      lastAutoAttempt.current = attempt;
       verifyBankAccount(bankCode, accountNumber);
     }
   }, [bankCode, accountNumber]);
@@ -213,7 +242,7 @@ export default function KYCForm() {
       console.error("Account verification error:", error);
       toast({
         title: "Verification Error",
-        description: "Could not verify account. Please enter details manually.",
+        description: describeFunctionError(error),
         variant: "destructive",
       });
     } finally {
@@ -263,6 +292,10 @@ export default function KYCForm() {
         description: "Your payment account has been verified successfully!",
       });
 
+      // profiles.kyc_verified changed server-side; reload it so the payment
+      // settings page switches from the setup form to the account view.
+      await refreshProfile();
+
       form.reset();
     } catch (error: any) {
       console.error('KYC submission error:', error);
@@ -273,7 +306,7 @@ export default function KYCForm() {
         error_message: error.message
       });
 
-      setError(error.message || 'Failed to complete KYC verification. Please try again.');
+      setError(describeFunctionError(error) || 'Failed to complete KYC verification. Please try again.');
     } finally {
       setIsSubmitting(false);
     }

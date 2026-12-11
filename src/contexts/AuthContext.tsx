@@ -20,6 +20,7 @@ type AuthContextType = {
   profile: Profile | null;
   isAdmin: boolean;
   authInitialized: boolean;
+  refreshProfile: () => Promise<Profile | null>;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, businessName: string, referralCode?: string) => Promise<void>;
   processReferralAfterSignup: (referralCode?: string) => Promise<void>;
@@ -191,6 +192,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profile,
     isAdmin,
     authInitialized,
+    refreshProfile: async () => {
+      if (!user) return null;
+      profileFetchedForUser.current = null;
+      return fetchProfile(user.id);
+    },
     signIn: async (email: string, password: string) => {
       setIsLoading(true);
       try {

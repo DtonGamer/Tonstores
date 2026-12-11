@@ -100,7 +100,8 @@ export const useProfile = () => {
     profile: authProfile, 
     isAdmin: authIsAdmin, 
     isLoading: authLoading,
-    authInitialized 
+    authInitialized,
+    refreshProfile: refreshAuthProfile
   } = useAuth();
   
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -200,7 +201,8 @@ export const useProfile = () => {
     isUploading,
     uploadProgress,
     isAdmin,
-  }), [profile, loading, isUploading, uploadProgress, isAdmin]);
+    refreshProfile: refreshAuthProfile,
+  }), [profile, loading, isUploading, uploadProgress, isAdmin, refreshAuthProfile]);
 };
 
 // Add type declaration for window
