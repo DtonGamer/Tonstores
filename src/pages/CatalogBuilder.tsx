@@ -86,7 +86,7 @@ const CatalogBuilder = () => {
     // console.log("🔍 CatalogBuilder mounted:", { pathname: window.location.pathname, isNewCatalog, id });
   }, []);
   
-  const form = useForm<CatalogFormValues>({
+  const form = useForm<z.input<typeof catalogSchema>, any, CatalogFormValues>({
     resolver: zodResolver(catalogSchema),
     defaultValues: {
       name: "",

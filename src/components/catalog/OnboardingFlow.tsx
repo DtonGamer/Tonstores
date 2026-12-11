@@ -46,7 +46,7 @@ const OnboardingFlow = () => {
     safeTrackEvent('onboarding_started');
   }, []);
 
-  const catalogForm = useForm<CatalogFormValues>({
+  const catalogForm = useForm<z.input<typeof catalogSchema>, any, CatalogFormValues>({
     resolver: zodResolver(catalogSchema),
     defaultValues: {
       name: "",

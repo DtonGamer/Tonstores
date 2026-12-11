@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from '@vitejs/plugin-react';
 import path from "path";
+import { fileURLToPath } from "url";
 import autoprefixer from 'autoprefixer';
 import tailwindcss from 'tailwindcss';
 
@@ -36,14 +37,10 @@ export default defineConfig(({ mode }) => ({
         'polka'
       ],
       output: {
-        manualChunks: {
-          vendor: [
-            'react',
-            'react-dom',
-            'react-router-dom',
-            '@tanstack/react-query',
-            'axios'
-          ]
+        manualChunks(id: string) {
+          if (/node_modules[\\/](react|react-dom|react-router|react-router-dom|@tanstack[\\/]react-query)[\\/]/.test(id)) {
+            return 'vendor';
+          }
         }
       }
     },
@@ -57,7 +54,7 @@ export default defineConfig(({ mode }) => ({
   ],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src")
+      "@": path.resolve(fileURLToPath(new URL('.', import.meta.url)), "./src")
     },
     extensions: ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json', '.d.ts']
   },
@@ -67,7 +64,6 @@ export default defineConfig(({ mode }) => ({
       'react-dom',
       'react-router-dom',
       '@tanstack/react-query',
-      'axios',
       'autoprefixer',
       'tailwindcss'
     ],

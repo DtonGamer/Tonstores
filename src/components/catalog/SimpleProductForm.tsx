@@ -14,7 +14,7 @@ import { Product } from "@/hooks/useProducts";
 const simpleProductSchema = z.object({
   name: z.string().min(1, "Product name is required"),
   description: z.string().optional(),
-  price: z.coerce.number().min(0, "Price cannot be negative"),
+  price: z.coerce.number<number>().min(0, "Price cannot be negative"),
   image_url: z.string().nullable().optional(),
 });
 
@@ -32,7 +32,7 @@ const SimpleProductForm = ({ catalog, onSubmit, onCancel, isLoading }: SimplePro
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const { trackProductEvent, trackError } = useEventTracker();
 
-  const form = useForm<SimpleProductFormValues>({
+  const form = useForm<z.input<typeof simpleProductSchema>, any, SimpleProductFormValues>({
     resolver: zodResolver(simpleProductSchema),
     defaultValues: {
       name: "",

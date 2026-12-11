@@ -16,12 +16,12 @@ import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/utils/stockConfig";
 const productSchema = z.object({
   name: z.string().min(1, "Product name is required"),
   description: z.string().optional(),
-  price: z.coerce.number().min(0, "Price cannot be negative"),
+  price: z.coerce.number<number>().min(0, "Price cannot be negative"),
   in_stock: z.boolean().default(true),
   image_url: z.string().nullable().optional(),
   image_urls: z.array(z.string()).optional(),
-  stock_quantity: z.coerce.number().nullable().optional(),
-  low_stock_threshold: z.coerce.number().nullable().optional(),
+  stock_quantity: z.coerce.number<number>().nullable().optional(),
+  low_stock_threshold: z.coerce.number<number>().nullable().optional(),
   track_inventory: z.boolean().default(false),
 });
 
@@ -43,7 +43,7 @@ const ProductForm = ({ isOpen, onClose, onSubmit, initialData }: ProductFormProp
     initialData?.stock_quantity !== undefined && initialData?.stock_quantity !== null
   );
 
-  const form = useForm<ProductFormValues>({
+  const form = useForm<z.input<typeof productSchema>, any, ProductFormValues>({
     resolver: zodResolver(productSchema),
     defaultValues: {
       name: initialData?.name || "",

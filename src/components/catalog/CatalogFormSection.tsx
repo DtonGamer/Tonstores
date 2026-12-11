@@ -34,7 +34,7 @@ const CatalogFormSection = ({
 }: CatalogFormSectionProps) => {
   const [isFormDirty, setIsFormDirty] = useState(false);
 
-  const form = useForm<CatalogFormValues>({
+  const form = useForm<z.input<typeof catalogSchema>, any, CatalogFormValues>({
     resolver: zodResolver(catalogSchema),
     defaultValues: {
       name: initialData?.name || "",

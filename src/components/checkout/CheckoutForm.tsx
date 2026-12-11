@@ -17,7 +17,7 @@ import {
 
 const checkoutSchema = z.object({
   customer_name: z.string().min(2, "Name must be at least 2 characters"),
-  customer_email: z.string().email("Please enter a valid email"),
+  customer_email: z.email("Please enter a valid email"),
   customer_phone: z.string().min(10, "Please enter a valid phone number"),
   customer_address: z.string().optional(),
   delivery_notes: z.string().optional(),
@@ -43,7 +43,7 @@ const socialMediaOptions = [
 ];
 
 const CheckoutForm = ({ onSubmit, isLoading }: CheckoutFormProps) => {
-  const form = useForm<OrderFormData>({
+  const form = useForm<z.input<typeof checkoutSchema>, any, z.output<typeof checkoutSchema>>({
     resolver: zodResolver(checkoutSchema),
     defaultValues: {
       customer_name: "",
