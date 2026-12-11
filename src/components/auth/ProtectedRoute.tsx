@@ -147,10 +147,8 @@ export const PremiumRoute = ({ children, allowedUserTypes }: PremiumRouteProps) 
   const navigate = useNavigate();
   const [hasPaidPlan, setHasPaidPlan] = useState<boolean | null>(null);
   const [userType, setUserType] = useState<'buyer' | 'seller' | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [profileLoading, setProfileLoading] = useState(true);
-
-  // Use ref to prevent re-checking
-  const hasCheckedSubscription = useRef(false);
 
   // Fetch user profile to determine user type
   useEffect(() => {
@@ -161,7 +159,7 @@ export const PremiumRoute = ({ children, allowedUserTypes }: PremiumRouteProps) 
       try {
         const { data: profile, error } = await supabase
           .from('profiles')
-          .select('user_type')
+          .select('user_type, role')
           .eq('id', user.id)
           .single();
 
@@ -171,6 +169,8 @@ export const PremiumRoute = ({ children, allowedUserTypes }: PremiumRouteProps) 
           setUserType('seller');
         } else {
           setUserType(profile.user_type || 'seller');
+          // Admins are staff, not customers: subscription gating does not apply.
+          setIsAdmin(profile.role === 'admin');
         }
       } catch (err) {
         debugLog("❌ Error in fetchProfile:", err);
@@ -184,19 +184,18 @@ export const PremiumRoute = ({ children, allowedUserTypes }: PremiumRouteProps) 
   }, [user, authInitialized]);
 
   useEffect(() => {
-    // Skip if already checked
-    if (hasCheckedSubscription.current) return;
-
     if (!authInitialized || subscriptionLoading || profileLoading) return;
 
-    const hasPaidSubscription = subscription &&
-      subscription.pricing_plans &&
-      subscription.pricing_plans.name !== 'Free' &&
-      subscription.status === 'active';
+    // Admins get every premium surface (e.g. /finances and its ledger) without
+    // a subscription row.
+    const hasPaidSubscription = isAdmin ||
+      (subscription &&
+        subscription.pricing_plans &&
+        subscription.pricing_plans.name !== 'Free' &&
+        subscription.status === 'active');
 
-    setHasPaidPlan(hasPaidSubscription);
-    hasCheckedSubscription.current = true;
-  }, [authInitialized, subscription, subscriptionLoading, profileLoading]);
+    setHasPaidPlan(!!hasPaidSubscription);
+  }, [authInitialized, subscription, subscriptionLoading, profileLoading, isAdmin]);
 
   // Check if user type is allowed for this route
   useEffect(() => {

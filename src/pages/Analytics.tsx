@@ -25,6 +25,7 @@ import { CustomerInsights } from "@/components/analytics/CustomerInsights";
 import { PaymentStatusBreakdown } from "@/components/analytics/PaymentStatusBreakdown";
 import { SocialMediaInsights } from "@/components/analytics/SocialMediaInsights";
 import { useSubscription } from "@/hooks/useSubscription";
+import useAuth from "@/contexts/AuthContext";
 
 const Analytics = () => {
   const {
@@ -40,10 +41,12 @@ const Analytics = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [expandedSection, setExpandedSection] = useState<string | null>("sales");
   const { subscription } = useSubscription();
+  const { isAdmin } = useAuth();
 
-  // Check if user is on a free plan (no subscription or free plan)
-  const isFreePlan = !subscription || 
-    (subscription.pricing_plans && subscription.pricing_plans.name === "Free");
+  // Check if user is on a free plan (no subscription or free plan).
+  // Admins see every section regardless of subscription.
+  const isFreePlan = !isAdmin && (!subscription || 
+    (subscription.pricing_plans && subscription.pricing_plans.name === "Free"));
 
   const handleRefresh = async () => {
     setRefreshing(true);

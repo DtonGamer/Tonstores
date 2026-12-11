@@ -84,9 +84,9 @@ export function SubscriptionDialog({
   if (plan.name.toLowerCase() === "free") {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-[95vw] sm:max-w-md max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-sm max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
           {/* Header */}
-          <div className="bg-gradient-to-br from-green-50 to-emerald-50 p-4 sm:p-6 flex-shrink-0">
+          <div className="bg-gradient-to-br from-green-50 to-emerald-50 p-4 sm:p-5 flex-shrink-0">
             <DialogHeader className="space-y-2">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 bg-white rounded-lg shadow-sm">
@@ -158,9 +158,9 @@ export function SubscriptionDialog({
   if (plan.name.toLowerCase() === "enterprise") {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-[95vw] sm:max-w-md max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-sm max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
           {/* Header */}
-          <div className="bg-gradient-to-br from-purple-50 to-indigo-50 p-4 sm:p-6 flex-shrink-0">
+          <div className="bg-gradient-to-br from-purple-50 to-indigo-50 p-4 sm:p-5 flex-shrink-0">
             <DialogHeader className="space-y-2">
               <div className="flex items-center gap-2">
                 <div className="p-1.5 bg-white rounded-lg shadow-sm">
@@ -269,9 +269,9 @@ export function SubscriptionDialog({
   // Paid Plan Dialog (Pro, Business, etc.)
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[95vw] sm:max-w-lg max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
+      <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[90vh] p-0 gap-0 overflow-hidden flex flex-col">
         {/* Header */}
-        <div className="bg-gradient-to-br from-blue-50 to-cyan-50 p-4 sm:p-6 flex-shrink-0">
+        <div className="bg-gradient-to-br from-blue-50 to-cyan-50 p-4 sm:p-5 flex-shrink-0">
           <DialogHeader className="space-y-2">
             <div className="flex items-center gap-2">
               <div className="p-1.5 bg-white rounded-lg shadow-sm">
@@ -289,7 +289,7 @@ export function SubscriptionDialog({
             </DialogTitle>
 
             <div className="flex items-baseline gap-1.5">
-              <span className="text-3xl sm:text-4xl font-bold text-gray-900">
+              <span className="text-2xl sm:text-3xl font-bold text-gray-900">
                 {formattedPrice}
               </span>
               <span className="text-base text-gray-600">
@@ -366,7 +366,7 @@ export function SubscriptionDialog({
         </ScrollArea>
 
         {/* Footer */}
-        <div className="p-4 sm:p-6 border-t flex-shrink-0 space-y-3">
+        <div className="p-4 sm:p-5 border-t flex-shrink-0 space-y-3">
           {isProcessing ? (
             <Button 
               disabled 
